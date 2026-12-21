@@ -29,6 +29,12 @@ To update:
 docker compose pull && docker compose up -d
 ```
 
+**Unraid:** if you add the container by hand, switch the form to **Advanced View** and paste this into **Icon URL**:
+
+```
+https://raw.githubusercontent.com/Tech-Flicks/ModelVault/main/frontend/public/icon.png
+```
+
 ## Where the files go
 
 ```
