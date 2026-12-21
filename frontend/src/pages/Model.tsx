@@ -1,0 +1,288 @@
+import { useQuery } from '@tanstack/react-query'
+import DOMPurify from 'dompurify'
+import { ArrowDownToLine, Check, ExternalLink, Heart, Lock } from 'lucide-react'
+import { marked } from 'marked'
+import { type ReactNode, useEffect, useMemo, useState } from 'react'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
+import { api, isActive, type Model, type ModelSummary, queryClient, useDownloads, useLibrary, useStorage, useUser, type Variant } from '../api'
+import { fit, fitLabel, memoryNeeded, quality, recommend } from '../fit'
+import { ago, bytes, context, count, params, task } from '../format'
+import { Button, cx, Empty, Logo, Problem, Spinner, useAction } from '../ui'
+import { ModelCard } from './Store'
+
+export function ModelPage() {
+  const { owner, name } = useParams()
+  const [url] = useSearchParams()
+  const repo = `${owner}/${name}`
+  const rev = url.get('rev') ?? 'main'
+  const { data: m, error, refetch } = useQuery({
+    queryKey: ['model', repo, rev],
+    queryFn: () => api<Model>(`/hub/models/${repo}?revision=${encodeURIComponent(rev)}`),
+    staleTime: 120_000,
+  })
+  if (error) return <Problem error={error} retry={refetch} />
+  if (!m) return <Spinner label="Reading the model page" />
+
+  return (
+    <article>
+      <header className="flex items-start gap-4 sm:gap-5">
+        <Logo org={m.logo_org} size={72} />
+        <div className="min-w-0">
+          <h1 className="text-2xl font-semibold tracking-tight break-words sm:text-3xl">{m.name}</h1>
+          <p className="text-muted mt-1 text-sm">
+            by <Link to={`/?author=${m.owner}`} className="text-ink hover:underline">{m.owner}</Link>
+            {m.base_model && <>, based on <Link to={`/m/${m.base_model}`} className="text-ink hover:underline">{m.base_model}</Link></>}
+          </p>
+        </div>
+      </header>
+
+      <dl className="mt-6 flex flex-wrap gap-x-8 gap-y-3">
+        <Fact label="Downloads, 30 days"><ArrowDownToLine size={15} />{count(m.downloads)}</Fact>
+        <Fact label="Likes"><Heart size={15} />{count(m.likes)}</Fact>
+        {m.params && <Fact label="Parameters">{params(m.params)}</Fact>}
+        {m.context_length && <Fact label="Context">{context(m.context_length)}</Fact>}
+        {m.architecture && <Fact label="Architecture">{m.architecture}</Fact>}
+        {m.task && <Fact label="Type">{task(m.task)}</Fact>}
+        {m.license && <Fact label="License">{m.license}</Fact>}
+        {m.updated_at && <Fact label="Updated">{ago(m.updated_at)}</Fact>}
+      </dl>
+
+      {m.gated && (
+        <p className="panel mt-6 flex items-start gap-3 p-4 text-sm">
+          <Lock size={16} className="text-warn mt-0.5 shrink-0" />
+          <span>
+            You have to accept this model's terms before you can download it.{' '}
+            <a href={m.url} target="_blank" rel="noreferrer" className="text-accent underline">Accept them on Hugging Face</a>, and
+            make sure your access token is saved in Settings.
+          </span>
+        </p>
+      )}
+
+      {m.variants.length ? <QuantPicker model={m} rev={rev} wanted={{ file: url.get('file'), quant: url.get('quant') }} /> : <Quantizations repo={repo} />}
+      <Readme model={m} rev={rev} />
+    </article>
+  )
+}
+
+const Fact = ({ label, children }: { label: string; children: ReactNode }) => (
+  <div>
+    <dt className="text-muted text-xs">{label}</dt>
+    <dd className="mt-0.5 flex items-center gap-1.5 font-semibold">{children}</dd>
+  </div>
+)
+
+/** The base repository has no GGUF files, so offer the ones people made from it. */
+function Quantizations({ repo }: { repo: string }) {
+  const { data, error, refetch } = useQuery({
+    queryKey: ['quantizations', repo],
+    queryFn: () => api<ModelSummary[]>(`/hub/models/${repo}/quantizations`),
+  })
+  return (
+    <section className="mt-8">
+      <h2 className="text-lg font-semibold">GGUF versions of this model</h2>
+      <p className="text-muted mt-1 mb-4 text-sm">This repository has no GGUF files itself. These were made from it.</p>
+      {error ? <Problem error={error} retry={refetch} /> : !data ? <Spinner /> : !data.length ? (
+        <Empty title="Nobody has published a GGUF version yet" />
+      ) : (
+        <ul className="grid gap-3 lg:grid-cols-2">{data.map((m) => <ModelCard key={m.id} model={m} />)}</ul>
+      )}
+    </section>
+  )
+}
+
+const TONE = { gpu: 'bg-accent', split: 'bg-warn', none: 'bg-bad', unknown: 'bg-accent' }
+
+function QuantPicker({ model, rev, wanted }: { model: Model; rev: string; wanted: { file: string | null; quant: string | null } }) {
+  const { prefs } = useUser()
+  const navigate = useNavigate()
+  const { busy, run } = useAction()
+  const library = useLibrary().data
+  const jobs = useDownloads().data
+  const free = useStorage().data?.free
+  // The projector is loaded next to the model, so it counts towards the memory a quant needs.
+  const projector = model.companions.filter((c) => model.default_companions.includes(c.key)).reduce((n, c) => n + c.size, 0)
+  const best = useMemo(() => recommend(model.variants, prefs, projector), [model, prefs, projector])
+
+  const linked = useMemo(
+    () =>
+      model.variants.find((v) => wanted.file && v.files.some((f) => f.path === wanted.file)) ??
+      model.variants.find((v) => wanted.quant && v.quant === wanted.quant) ??
+      model.variants.find((v) => wanted.quant && v.quant?.endsWith(wanted.quant)),
+    [model, wanted.file, wanted.quant],
+  )
+  const [picked, setPicked] = useState<Set<string>>(new Set())
+  const [extras, setExtras] = useState<Set<string>>(new Set())
+  useEffect(() => {
+    const first = linked ?? best
+    setPicked(new Set(first ? [first.key] : []))
+    setExtras(new Set(model.default_companions))
+  }, [model, linked, best])
+
+  const state = (v: Variant) => {
+    if (library?.some((i) => i.key === `${model.id}/${v.key}` && i.complete && !i.downloading)) return 'saved'
+    if (jobs?.some((j) => j.repo === model.id && (isActive(j) || j.status === 'paused') && j.files[0].path === v.files[0].path)) return 'busy'
+    return null
+  }
+  const toggle = (set: Set<string>, key: string) => {
+    const next = new Set(set)
+    next.delete(key) || next.add(key)
+    return next
+  }
+
+  const chosen = model.variants.filter((v) => picked.has(v.key))
+  const extra = model.companions.filter((c) => extras.has(c.key))
+  const total = [...chosen, ...extra].reduce((n, v) => n + v.size, 0)
+  const vram = (prefs.vram_gb ?? 0) * 1e9
+  // Full-precision files would squash every other bar, so the scale stops a little above 8-bit.
+  const usual = model.variants.filter((v) => (v.bits ?? 0) <= 8)
+  const scale = Math.max(...(usual.length ? usual : model.variants).map((v) => memoryNeeded(v.size + projector)), 1) * 1.05
+
+  const start = () =>
+    run(async () => {
+      await api('/downloads', 'POST', { repo: model.id, revision: rev, variants: [...picked], companions: [...extras] })
+      queryClient.invalidateQueries({ queryKey: ['downloads'] })
+      navigate('/downloads')
+    }, 'Added to downloads')
+
+  return (
+    <section className="mt-8" aria-labelledby="quants">
+      <div className="mb-3 flex flex-wrap items-baseline gap-x-4 gap-y-1">
+        <h2 id="quants" className="grow text-lg font-semibold">Choose a quant</h2>
+        <p className="text-muted text-sm">
+          {vram || prefs.ram_gb ? (
+            <>
+              {vram ? `${prefs.vram_gb} GB GPU` : 'No GPU'}{prefs.ram_gb ? `, ${prefs.ram_gb} GB RAM` : ''}.{' '}
+              <Link to="/settings" className="text-accent underline">Change</Link>
+            </>
+          ) : (
+            <><Link to="/settings" className="text-accent underline">Add your GPU and RAM</Link> to see what fits.</>
+          )}
+        </p>
+      </div>
+
+      <div className="panel overflow-hidden">
+        <ul className="divide-line divide-y">
+          {model.variants.map((v) => {
+            const f = fit(v.size + projector, prefs)
+            const has = state(v)
+            const on = picked.has(v.key)
+            const need = memoryNeeded(v.size + projector)
+            const note = !v.complete
+              ? `Only ${v.files.length} of ${v.shards} parts are uploaded`
+              : [quality(v.bits), v.shards > 1 && `${v.shards} files`].filter(Boolean).join(' · ') || v.name
+            return (
+              <li key={v.key}>
+                <label
+                  className={cx(
+                    'grid cursor-pointer grid-cols-[auto_1fr_auto] items-center gap-x-4 gap-y-1 px-4 py-2.5 sm:grid-cols-[auto_13rem_1fr_5rem_9rem]',
+                    on ? 'bg-sunken' : 'hover:bg-sunken/50',
+                    !v.complete && 'cursor-not-allowed opacity-50',
+                  )}
+                >
+                  <input type="checkbox" className="accent-accent size-4" checked={on} disabled={!v.complete} onChange={() => setPicked(toggle(picked, v.key))} />
+                  <span className="min-w-0">
+                    <span className="flex items-center gap-2">
+                      <span className="truncate font-mono text-sm font-semibold" title={v.name}>{v.quant ?? v.name}</span>
+                      {v === best && <span className="bg-accent text-on-accent rounded px-1.5 text-xs leading-5 font-medium">Best pick</span>}
+                    </span>
+                    <span className="text-muted block truncate text-xs" title={v.name}>{note}</span>
+                  </span>
+                  <span className="relative hidden h-7 sm:block" title={`Needs about ${bytes(need)} of memory`}>
+                    <span className={cx('absolute top-2.5 left-0 h-2 rounded-sm', TONE[f])} style={{ width: `${Math.min(100, (need / scale) * 100)}%` }} />
+                    {vram > 0 && vram < scale && (
+                      <span className="border-ink absolute -inset-y-2.5 border-l border-dashed opacity-40" style={{ left: `${(vram / scale) * 100}%` }} />
+                    )}
+                  </span>
+                  <span className="text-right text-sm font-medium">{bytes(v.size)}</span>
+                  <span className="col-span-2 col-start-2 text-xs sm:col-span-1 sm:col-start-auto sm:text-right">
+                    {has === 'saved' ? (
+                      <span className="text-accent inline-flex items-center gap-1 font-medium"><Check size={14} />In your library</span>
+                    ) : has === 'busy' ? (
+                      <span className="font-medium">Downloading</span>
+                    ) : (
+                      <span className={f === 'none' ? 'text-bad' : f === 'split' ? 'text-warn' : 'text-muted'}>{fitLabel(f, prefs)}</span>
+                    )}
+                  </span>
+                </label>
+              </li>
+            )
+          })}
+        </ul>
+
+        {model.companions.length > 0 && (
+          <fieldset className="border-line border-t px-4 py-3">
+            <legend className="sr-only">Extra files</legend>
+            <p className="mb-2 text-sm font-medium">Extra files for this model</p>
+            <div className="flex flex-wrap gap-x-6 gap-y-2">
+              {model.companions.map((c) => (
+                <label key={c.key} className="flex cursor-pointer items-center gap-2 text-sm">
+                  <input type="checkbox" className="accent-accent size-4" checked={extras.has(c.key)} disabled={!c.complete} onChange={() => setExtras(toggle(extras, c.key))} />
+                  {c.kind === 'vision' ? 'Image input' : 'Draft head for faster output'}
+                  <span className="text-muted font-mono text-xs">{c.quant ?? c.name} · {bytes(c.size)}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        )}
+
+        <div className="border-line bg-surface sticky bottom-16 flex flex-wrap items-center gap-3 border-t px-4 py-3 md:bottom-0">
+          <p className="grow text-sm">
+            {chosen.length ? (
+              <>
+                <span className="font-mono font-semibold">{chosen.map((v) => v.quant ?? v.name).join(', ')}</span>
+                {extra.length > 0 && ` + ${extra.length} extra ${extra.length > 1 ? 'files' : 'file'}`}, {bytes(total)}
+                {free !== undefined && total > free && <span className="text-bad"> (only {bytes(free)} free)</span>}
+              </>
+            ) : (
+              <span className="text-muted">Select at least one quant.</span>
+            )}
+          </p>
+          <Button look="primary" busy={busy} disabled={!chosen.length} icon={<ArrowDownToLine size={16} />} onClick={start}>
+            Download to NAS
+          </Button>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+function Readme({ model, rev }: { model: Model; rev: string }) {
+  const { data } = useQuery({
+    queryKey: ['readme', model.id],
+    queryFn: () => api<{ markdown: string }>(`/hub/models/${model.id}/readme`),
+    staleTime: 600_000,
+  })
+  const html = useMemo(() => {
+    if (!data?.markdown) return ''
+    const clean = DOMPurify.sanitize(marked.parse(data.markdown, { async: false }), {
+      FORBID_TAGS: ['style', 'form', 'input', 'button', 'iframe'],
+      FORBID_ATTR: ['style', 'class', 'id'],
+    })
+    const doc = new DOMParser().parseFromString(clean, 'text/html')
+    // Relative addresses in a model card mean files in its repository.
+    for (const a of doc.querySelectorAll('a[href]')) {
+      const href = a.getAttribute('href')!
+      if (href.startsWith('#')) a.removeAttribute('href')
+      else a.setAttribute('href', new URL(href, `${model.url}/blob/${rev}/`).href)
+      a.setAttribute('target', '_blank')
+      a.setAttribute('rel', 'noreferrer')
+    }
+    for (const el of doc.querySelectorAll('[src]')) {
+      el.setAttribute('src', new URL(el.getAttribute('src')!, `${model.url}/resolve/${rev}/`).href)
+      el.setAttribute('loading', 'lazy')
+    }
+    return doc.body.innerHTML
+  }, [data, model.url, rev])
+  if (data && !html) return null
+  return (
+    <section className="mt-10">
+      <div className="border-line mb-5 flex items-center border-b pb-3">
+        <h2 className="grow text-lg font-semibold">About this model</h2>
+        <a href={model.url} target="_blank" rel="noreferrer" className="text-accent inline-flex items-center gap-1.5 text-sm font-medium">
+          Hugging Face <ExternalLink size={14} />
+        </a>
+      </div>
+      {data ? <div className="readme" dangerouslySetInnerHTML={{ __html: html }} /> : <Spinner label="Loading the model card" />}
+    </section>
+  )
+}

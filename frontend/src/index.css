@@ -1,0 +1,138 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/schibsted-grotesk';
+@import '@fontsource-variable/jetbrains-mono';
+
+@custom-variant dark (&:where([data-theme='dark'] *));
+
+:root {
+  --bg: #f1f4f2;
+  --surface: #ffffff;
+  --sunken: #e6ebe8;
+  --line: #d3dbd7;
+  --ink: #14201c;
+  --muted: #55665f;
+  --accent: #0a5c4a;
+  --on-accent: #ffffff;
+  --warn: #96560a;
+  --bad: #ab2f26;
+  color-scheme: light;
+}
+[data-theme='dark'] {
+  --bg: #0f1614;
+  --surface: #17211e;
+  --sunken: #202c28;
+  --line: #2b3a34;
+  --ink: #e6eeea;
+  --muted: #93a79e;
+  --accent: #55c7a6;
+  --on-accent: #06231b;
+  --warn: #e5a646;
+  --bad: #f08a7e;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-sunken: var(--sunken);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-on-accent: var(--on-accent);
+  --color-warn: var(--warn);
+  --color-bad: var(--bad);
+  --font-sans: 'Schibsted Grotesk Variable', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
+}
+
+@layer base {
+  body {
+    @apply bg-bg text-ink font-sans antialiased;
+  }
+  button:not(:disabled),
+  summary {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  dialog::backdrop {
+    background: rgb(5 12 10 / 0.5);
+  }
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+}
+
+@layer components {
+  .field {
+    @apply border-line bg-surface placeholder:text-muted h-10 w-full rounded-md border px-3 text-sm;
+  }
+  .panel {
+    @apply border-line bg-surface rounded-lg border;
+  }
+
+  /* Model cards come from Hugging Face as Markdown and arbitrary HTML. */
+  .readme {
+    @apply max-w-[72ch] text-[15px] leading-relaxed break-words;
+  }
+  .readme > * + * {
+    margin-top: 1em;
+  }
+  .readme :is(h1, h2, h3, h4) {
+    @apply font-semibold;
+    line-height: 1.25;
+    margin-top: 1.6em;
+  }
+  .readme h1 {
+    @apply text-2xl;
+  }
+  .readme h2 {
+    @apply text-xl;
+  }
+  .readme h3 {
+    @apply text-lg;
+  }
+  .readme a {
+    @apply text-accent underline underline-offset-2;
+  }
+  .readme ul {
+    @apply list-disc pl-6;
+  }
+  .readme ol {
+    @apply list-decimal pl-6;
+  }
+  .readme :not(pre) > code {
+    @apply bg-sunken rounded px-1 py-0.5 font-mono text-[0.88em];
+  }
+  .readme pre {
+    @apply bg-sunken overflow-x-auto rounded-md p-4 font-mono text-[13px] leading-normal;
+  }
+  .readme blockquote {
+    @apply text-muted border-line border-l-2 pl-4;
+  }
+  .readme img,
+  .readme video {
+    @apply inline-block h-auto max-w-full;
+  }
+  .readme table {
+    @apply block max-w-full overflow-x-auto text-sm;
+  }
+  .readme :is(th, td) {
+    @apply border-line border px-3 py-1.5 text-left;
+  }
+  .readme hr {
+    @apply border-line;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}

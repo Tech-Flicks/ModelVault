@@ -1,0 +1,180 @@
+import { QueryClient, useQuery } from '@tanstack/react-query'
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message)
+  }
+}
+
+export async function api<T = { ok: true }>(path: string, method = 'GET', body?: unknown): Promise<T> {
+  let r: Response
+  try {
+    r = await fetch(`/api${path}`, {
+      method,
+      headers: { 'X-ModelVault': '1', ...(body !== undefined && { 'Content-Type': 'application/json' }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+  } catch {
+    throw new ApiError(0, 'Could not reach ModelVault. Check that the container is running.')
+  }
+  const data = await r.json().catch(() => null)
+  if (!r.ok) {
+    if (r.status === 401 && !path.startsWith('/auth/') && !path.startsWith('/public/')) {
+      queryClient.invalidateQueries({ queryKey: ['auth'] })
+    }
+    throw new ApiError(r.status, data?.detail ?? `Something went wrong (${r.status}).`)
+  }
+  return data
+}
+
+export const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 10_000,
+      retry: (count, e) => count < 2 && (!(e instanceof ApiError) || e.status === 0 || e.status >= 502),
+    },
+  },
+})
+
+export interface User {
+  id: number
+  username: string
+  role: 'admin' | 'member'
+  prefs: { vram_gb?: number; ram_gb?: number }
+  created_at: number
+}
+export interface AuthState {
+  needs_setup: boolean
+  user: User | null
+  version: string
+}
+export interface ModelSummary {
+  id: string
+  owner: string
+  name: string
+  base_model: string | null
+  logo_org: string
+  downloads: number | null
+  likes: number | null
+  updated_at: string | null
+  task: string | null
+  license: string | null
+  gated: boolean
+  is_gguf: boolean
+  params: number | null
+  architecture: string | null
+  context_length: number | null
+}
+export interface Variant {
+  key: string
+  name: string
+  quant: string | null
+  bits: number | null
+  size: number
+  shards: number
+  complete: boolean
+  files: { path: string; size: number }[]
+}
+export interface Companion extends Variant {
+  kind: 'vision' | 'draft'
+}
+export interface Model extends ModelSummary {
+  sha: string
+  tags: string[]
+  variants: Variant[]
+  companions: Companion[]
+  default_companions: string[]
+  url: string
+}
+export interface Job {
+  id: number
+  repo: string
+  label: string
+  logo_org: string | null
+  status: 'queued' | 'downloading' | 'verifying' | 'paused' | 'completed' | 'failed' | 'cancelled'
+  error: string | null
+  total_bytes: number
+  done_bytes: number
+  checked_bytes?: number
+  speed: number
+  file?: string
+  engine: 'xet' | 'http' | null
+  username: string
+  created_at: number
+  finished_at: number | null
+  files: { path: string; size: number }[]
+}
+export interface LibraryItem {
+  key: string
+  folder: string
+  name: string
+  repo: string | null
+  repo_guess: string | null
+  logo_org: string | null
+  quant: string | null
+  size: number
+  files: { path: string; size: number }[]
+  shards: number
+  complete: boolean
+  downloading: boolean
+  companions: { name: string; kind: string; size: number; files: { path: string; size: number }[] }[]
+  added_at: number
+  verified_at: number | null
+  can_verify: boolean
+  info: { architecture?: string; name?: string; context_length?: number; params?: number; error?: string }
+  check: { status: 'running' | 'ok' | 'bad' | 'error'; checked: number; total: number; bad: string[]; error?: string } | null
+}
+export interface Share {
+  id: number
+  token: string
+  title: string
+  logo_org: string | null
+  files: number
+  size: number
+  protected: boolean
+  expires_at: number | null
+  expired: boolean
+  downloads: number
+  username: string
+  created_at: number
+  url: string | null
+}
+export interface Storage {
+  total: number
+  free: number
+  models: number
+  path: string
+  writable: boolean
+}
+
+const ACTIVE = ['queued', 'downloading', 'verifying']
+export const isActive = (j: Job) => ACTIVE.includes(j.status)
+
+export const useAuth = () => useQuery({ queryKey: ['auth'], queryFn: () => api<AuthState>('/auth/state') })
+export const useUser = () => useAuth().data!.user!
+export const useStorage = () =>
+  useQuery({ queryKey: ['storage'], queryFn: () => api<Storage>('/storage'), refetchInterval: 30_000 })
+export const useLibrary = () =>
+  useQuery({
+    queryKey: ['library'],
+    queryFn: () => api<LibraryItem[]>('/library'),
+    refetchInterval: (q) => (q.state.data?.some((i) => i.check?.status === 'running') ? 1000 : 30_000),
+  })
+export const useDownloads = () =>
+  useQuery({
+    queryKey: ['downloads'],
+    queryFn: async () => {
+      const before = queryClient.getQueryData<Job[]>(['downloads'])
+      const jobs = await api<Job[]>('/downloads')
+      const was = new Set(before?.filter((j) => j.status === 'completed').map((j) => j.id))
+      if (before && jobs.some((j) => j.status === 'completed' && !was.has(j.id))) {
+        queryClient.invalidateQueries({ queryKey: ['library'] })
+        queryClient.invalidateQueries({ queryKey: ['storage'] })
+      }
+      return jobs
+    },
+    refetchInterval: (q) => (q.state.data?.some(isActive) ? 1000 : 8000),
+  })
