@@ -1,0 +1,71 @@
+# Run it from the Actions tab: Release > Run workflow > pick what kind of change this is.
+# It tests main, publishes the image, and only then creates the tag and the GitHub release.
+name: Release
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "What changed since the last release (ignored for the first one, which is 0.1.0)"
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+permissions:
+  contents: read
+concurrency: release
+
+jobs:
+  test:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write # tag and release
+      packages: write # ghcr.io
+    env:
+      IMAGE: ghcr.io/tech-flicks/modelvault
+    steps:
+      - uses: actions/checkout@v6
+        with: { fetch-depth: 0 } # the version comes from the tags
+
+      - name: Work out the version
+        id: version
+        env: { BUMP: "${{ inputs.bump }}" }
+        run: sh .github/next-version.sh "$BUMP" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: VERSION=${{ steps.version.outputs.version }}
+          tags: |
+            ${{ env.IMAGE }}:${{ steps.version.outputs.version }}
+            ${{ env.IMAGE }}:${{ steps.version.outputs.minor }}
+            ${{ env.IMAGE }}:latest
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.description=Self-hosted store for GGUF models from Hugging Face
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "ModelVault $VERSION" --generate-notes \
+            --notes "Image: \`$IMAGE:$VERSION\` (amd64 and arm64). To update: \`docker compose pull && docker compose up -d\`"

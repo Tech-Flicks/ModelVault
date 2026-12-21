@@ -1,7 +1,8 @@
 services:
   modelvault:
+    # Pulls the published image. `docker compose up -d --build` builds it from this folder instead.
+    image: ghcr.io/tech-flicks/modelvault:${VERSION:-latest}
     build: .
-    image: modelvault
     container_name: modelvault
     restart: unless-stopped
     stop_grace_period: 20s

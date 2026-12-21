@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call: # the release runs these first
 permissions:
   contents: read
 
@@ -30,15 +31,22 @@ jobs:
       - run: python -m tests.live_check
 
   image:
-    runs-on: ubuntu-latest
+    name: image (${{ matrix.arch }})
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-latest }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
-      - run: docker build -t modelvault .
+      - run: docker build --build-arg VERSION=ci -t modelvault .
       - name: Container starts, writes as PUID, and reports healthy
         run: |
           mkdir -p /tmp/models
           docker run -d --name mv -p 8080:8080 -e PUID=1234 -e PGID=1234 -v /tmp/models:/models modelvault
-          for i in $(seq 30); do curl -fs localhost:8080/api/health && break; sleep 1; done
+          for _ in $(seq 30); do curl -fs localhost:8080/api/health && break; sleep 1; done
+          curl -fs localhost:8080/api/health | grep -q '"version":"ci"'
           curl -fs localhost:8080/ | grep -q ModelVault
           test "$(stat -c %u /tmp/models/.modelvault)" = 1234
           docker stop mv && docker logs mv

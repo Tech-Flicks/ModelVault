@@ -22,4 +22,4 @@ WORK_DIR = MODELS_DIR / ".modelvault"
 PARTIAL_DIR = WORK_DIR / "partial"
 
 SESSION_DAYS = 30
-VERSION = "0.1.0"
+VERSION = os.environ.get("MODELVAULT_VERSION", "dev")  # set when the image is built
