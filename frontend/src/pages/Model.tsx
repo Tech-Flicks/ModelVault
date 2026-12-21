@@ -4,7 +4,7 @@ import { ArrowDownToLine, Check, ExternalLink, Heart, Lock } from 'lucide-react'
 import { marked } from 'marked'
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
-import { api, isActive, type Model, type ModelSummary, queryClient, useDownloads, useLibrary, useStorage, useUser, type Variant } from '../api'
+import { api, type Companion, isActive, type Model, type ModelSummary, queryClient, useDownloads, useLibrary, useStorage, useUser, type Variant } from '../api'
 import { fit, fitLabel, memoryNeeded, quality, recommend } from '../fit'
 import { ago, bytes, context, count, params, task } from '../format'
 import { Button, cx, Empty, Logo, Problem, Spinner, useAction } from '../ui'
@@ -100,7 +100,7 @@ function QuantPicker({ model, rev, wanted }: { model: Model; rev: string; wanted
   const jobs = useDownloads().data
   const free = useStorage().data?.free
   // The projector is loaded next to the model, so it counts towards the memory a quant needs.
-  const projector = model.companions.filter((c) => model.default_companions.includes(c.key)).reduce((n, c) => n + c.size, 0)
+  const projector = model.companions.filter((c) => c.kind === 'vision' && model.default_companions.includes(c.key)).reduce((n, c) => n + c.size, 0)
   const best = useMemo(() => recommend(model.variants, prefs, projector), [model, prefs, projector])
 
   const linked = useMemo(
@@ -130,8 +130,14 @@ function QuantPicker({ model, rev, wanted }: { model: Model; rev: string; wanted
   }
 
   const chosen = model.variants.filter((v) => picked.has(v.key))
-  const extra = model.companions.filter((c) => extras.has(c.key))
-  const total = [...chosen, ...extra].reduce((n, v) => n + v.size, 0)
+  // Quants can share a table as one of their parts. llama.cpp reads it from disk, so it is left out of the memory estimate.
+  const tables = model.variants.some((v) => v.table_part) ? model.companions.filter((c) => c.kind === 'table') : []
+  const optional = model.companions.filter((c) => !tables.includes(c))
+  const onNas = (c: Companion) => !!library?.some((i) => i.repo === model.id && i.files.some((f) => f.size === c.size))
+  const table = chosen.some((v) => v.table_part) ? tables.find((c) => extras.has(c.key)) : undefined
+  const pickTable = (key: string) => setExtras(new Set([...[...extras].filter((k) => !tables.some((c) => c.key === k)), key]))
+  const extra = optional.filter((c) => extras.has(c.key))
+  const total = [...chosen, ...extra, ...(table && !onNas(table) ? [table] : [])].reduce((n, v) => n + v.size, 0)
   const vram = (prefs.vram_gb ?? 0) * 1e9
   // Full-precision files would squash every other bar, so the scale stops a little above 8-bit.
   const usual = model.variants.filter((v) => (v.bits ?? 0) <= 8)
@@ -209,15 +215,34 @@ function QuantPicker({ model, rev, wanted }: { model: Model; rev: string; wanted
           })}
         </ul>
 
-        {model.companions.length > 0 && (
+        {tables.length > 0 && (
+          <fieldset className="border-line border-t px-4 py-3">
+            <legend className="sr-only">Shared part</legend>
+            <p className="text-sm font-medium">Shared part, added to every quant</p>
+            <p className="text-muted mb-2 text-xs">
+              This model needs an n-gram table. It is read from disk and does not use GPU memory. All quants with the same table share one download.
+            </p>
+            <div className="flex flex-wrap gap-x-6 gap-y-2">
+              {tables.map((c) => (
+                <label key={c.key} className="flex cursor-pointer items-center gap-2 text-sm">
+                  <input type="radio" name="table" className="accent-accent size-4" checked={extras.has(c.key)} onChange={() => pickTable(c.key)} />
+                  {model.default_companions.includes(c.key) ? 'Original precision' : 'Smaller'}
+                  <span className="text-muted font-mono text-xs">{c.quant ?? c.name} · {bytes(c.size)}{onNas(c) && ' · already on your NAS'}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        )}
+
+        {optional.length > 0 && (
           <fieldset className="border-line border-t px-4 py-3">
             <legend className="sr-only">Extra files</legend>
             <p className="mb-2 text-sm font-medium">Extra files for this model</p>
             <div className="flex flex-wrap gap-x-6 gap-y-2">
-              {model.companions.map((c) => (
+              {optional.map((c) => (
                 <label key={c.key} className="flex cursor-pointer items-center gap-2 text-sm">
                   <input type="checkbox" className="accent-accent size-4" checked={extras.has(c.key)} disabled={!c.complete} onChange={() => setExtras(toggle(extras, c.key))} />
-                  {c.kind === 'vision' ? 'Image input' : 'Draft head for faster output'}
+                  {{ vision: 'Image input', draft: 'Draft head for faster output', table: 'N-gram table' }[c.kind]}
                   <span className="text-muted font-mono text-xs">{c.quant ?? c.name} · {bytes(c.size)}</span>
                 </label>
               ))}
@@ -230,6 +255,7 @@ function QuantPicker({ model, rev, wanted }: { model: Model; rev: string; wanted
             {chosen.length ? (
               <>
                 <span className="font-mono font-semibold">{chosen.map((v) => v.quant ?? v.name).join(', ')}</span>
+                {table && ' + shared part'}
                 {extra.length > 0 && ` + ${extra.length} extra ${extra.length > 1 ? 'files' : 'file'}`}, {bytes(total)}
                 {free !== undefined && total > free && <span className="text-bad"> (only {bytes(free)} free)</span>}
               </>

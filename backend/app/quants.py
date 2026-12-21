@@ -1,7 +1,8 @@
 """Turn a repository's flat file list into downloadable variants.
 
 A variant is everything one quant needs: a single .gguf, or every shard of a split one.
-Files that only make sense next to a model (vision projectors, draft heads) are companions.
+Files that only make sense next to a model (vision projectors, draft heads, tables that several
+quants share) are companions.
 """
 
 import re
@@ -19,6 +20,8 @@ QUANT = re.compile(
     r"))(?![A-Za-z0-9])",
     re.I,
 )
+# `ngram/M-ngram-BF16.gguf`: a lookup table that llama.cpp reads from disk, not a model.
+TABLE = re.compile(r"(^|/)n-?gram/[^/]+$|[-_.]n-?gram([-_.](" + QUANT.pattern + r"))?\.gguf$", re.I)
 BITS = re.compile(r"(?:IQ|TQ|Q|MXFP|BF|FP|F)(\d+)")
 
 
@@ -44,6 +47,8 @@ def companion_kind(path: str) -> str | None:
         return "vision"
     if p.name.startswith("mtp-") or "mtp" in p.parts[:-1]:
         return "draft"
+    if TABLE.search(path):
+        return "table"
     return None
 
 
@@ -98,6 +103,26 @@ def _projector_rank(g: dict) -> tuple:
     # F16 is the projector format every llama.cpp build can load.
     order = {"F16": 0, "FP16": 0, "BF16": 1, "Q8_0": 2, "F32": 3, "FP32": 3}
     return order.get(g["quant"], 4), g["key"]
+
+
+def pair_tables(variants: list[dict], companions: list[dict]) -> str | None:
+    """Complete split quants whose one missing part is a table stored once for all of them.
+
+    The publisher expects the table next to the model under the missing part's name. Such a variant
+    gets that name as `table_part`. Returns the table to use by default, if any quant needs one.
+    """
+    tables = [c for c in companions if c["kind"] == "table" and c["shards"] == 1]
+    if not tables:
+        return None
+    paired = False
+    for v in variants:
+        missing = set(range(1, v["shards"] + 1)) - {shard_info(f["path"])[1] for f in v["files"]}
+        if len(missing) == 1 and 1 not in missing:
+            stem = v["key"].removesuffix(".gguf")
+            v["table_part"] = f"{stem}-{missing.pop():05d}-of-{v['shards']:05d}.gguf"
+            v["complete"] = paired = True
+    # The largest is the original precision. The others are space savers.
+    return max(tables, key=lambda t: t["size"])["key"] if paired else None
 
 
 def default_companions(companions: list[dict]) -> list[str]:

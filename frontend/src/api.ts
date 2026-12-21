@@ -76,10 +76,12 @@ export interface Variant {
   size: number
   shards: number
   complete: boolean
+  /** Set when one part is a table that several quants share. */
+  table_part?: string
   files: { path: string; size: number }[]
 }
 export interface Companion extends Variant {
-  kind: 'vision' | 'draft'
+  kind: 'vision' | 'draft' | 'table'
 }
 export interface Model extends ModelSummary {
   sha: string
@@ -116,6 +118,7 @@ export interface LibraryItem {
   logo_org: string | null
   quant: string | null
   size: number
+  frees: number
   files: { path: string; size: number }[]
   shards: number
   complete: boolean

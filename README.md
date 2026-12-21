@@ -5,7 +5,7 @@ A model store for your NAS. Browse Hugging Face, pick a quant, and the GGUF file
 - **Store**: search and filter GGUF models with logos, descriptions, downloads, likes and licenses, straight from Hugging Face.
 - **Paste anything**: a Hugging Face page, a file link, or an `ollama run hf.co/…` line opens the model with that quant selected.
 - **Quant picker**: enter your GPU and RAM once and see which quants fit, with a recommended one selected.
-- **Complete models**: every part of a split model, plus the image projector a vision model needs.
+- **Complete models**: every part of a split model, including a table that several quants share, plus the image projector a vision model needs.
 - **Fast, careful downloads**: Hugging Face's Xet protocol with a parallel HTTPS fallback. Pause, resume, survive restarts, limit the speed. Each file is checked against its published SHA-256 before it appears in your folder.
 - **Share links**: send someone a download link with an optional password and expiry date. They need no account.
 - **Library**: also shows models you copied in yourself. Check files for damage, find models that were updated, and copy the command to run them in llama.cpp, Ollama or LM Studio.
@@ -38,7 +38,9 @@ MODELS_PATH/
     mmproj-F16.gguf
 ```
 
-Real files, no links or caches, so SMB, NFS and other containers can use them directly. LM Studio expects this same layout. Unfinished downloads stay in the hidden `.modelvault` folder on the same volume.
+Real files, no links or caches, so SMB, NFS and other containers can use them directly. LM Studio expects this same layout. Some models have one large table that every quant needs as its second part. It is downloaded once, and each quant gets a hard link to it under the name llama.cpp looks for. A hard link looks like an ordinary file to every program and takes no extra space. If the volume does not support hard links, each quant gets its own copy.
+
+Unfinished downloads stay in the hidden `.modelvault` folder on the same volume.
 
 **On the NAS itself:** set `MODELS_PATH` to the shared folder, for example `/volume1/models` on Synology. Set `PUID` and `PGID` to the user that owns it (run `id` over SSH). New files are group writable (`UMASK=002`).
 

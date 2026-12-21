@@ -6,6 +6,8 @@ from fastapi.testclient import TestClient
 
 from app import config, db, downloader, hub, main
 
+from .fake_hub import gguf
+
 REPO = "Acme/Tiny-GGUF"
 
 
@@ -237,6 +239,105 @@ def test_restart_continues_the_queue(client, wait):
     db.run("UPDATE jobs SET status = 'downloading' WHERE id = ?", (job,))
     downloader.manager.start()
     wait(job, "completed")
+
+
+# A table that every quant needs as its second part
+
+SPLIT = "Acme/Split-GGUF"
+
+
+@pytest.fixture
+def split(fake):
+    fake.repos[SPLIT] = {
+        "Split-IQ3_S-00001-of-00002.gguf": gguf(200_000, seed=11),
+        "Split-Q4_K_S-00001-of-00002.gguf": gguf(250_000, seed=12),
+        "ngram/Split-ngram-BF16.gguf": gguf(600_000, seed=13),
+        "ngram/Split-ngram-Q8_0.gguf": gguf(300_000, seed=14),
+        "mmproj-Split-BF16.gguf": gguf(50_000, seed=15),
+    }
+    return fake.repos[SPLIT]
+
+
+def part2(quant):
+    return config.MODELS_DIR / SPLIT / f"Split-{quant}-00002-of-00002.gguf"
+
+
+def table_fetches(fake):
+    return [p for m, p, _ in fake.requests if m == "HEAD" and "/ngram/" in p]
+
+
+def test_shared_table_becomes_the_missing_part(client, wait, fake, split):
+    m = client.get(f"/api/hub/models/{SPLIT}").json()
+    assert [(v["quant"], v["complete"]) for v in m["variants"]] == [("IQ3_S", True), ("Q4_K_S", True)]
+    assert m["default_companions"] == ["mmproj-Split-BF16.gguf", "ngram/Split-ngram-BF16.gguf"]
+    for job in add(client, "Split-IQ3_S.gguf", "Split-Q4_K_S.gguf", repo=SPLIT):
+        done = wait(job, "completed", "failed")
+        assert done["status"] == "completed", done["error"]
+    assert on_disk() == [
+        f"{SPLIT}/Split-IQ3_S-00001-of-00002.gguf", f"{SPLIT}/Split-IQ3_S-00002-of-00002.gguf",
+        f"{SPLIT}/Split-Q4_K_S-00001-of-00002.gguf", f"{SPLIT}/Split-Q4_K_S-00002-of-00002.gguf", f"{SPLIT}/mmproj-Split-BF16.gguf",
+    ]
+    table = split["ngram/Split-ngram-BF16.gguf"]
+    assert part2("IQ3_S").read_bytes() == part2("Q4_K_S").read_bytes() == table
+    assert part2("IQ3_S").samefile(part2("Q4_K_S")) and len(table_fetches(fake)) == 1
+    items = client.get("/api/library").json()
+    assert all(i["complete"] and i["frees"] == i["size"] - len(table) for i in items)
+    assert client.get("/api/storage").json()["models"] == sum(map(len, split.values())) - len(split["ngram/Split-ngram-Q8_0.gguf"])
+    assert client.get("/api/library/updates").json() == []
+
+    client.post("/api/library/delete", json={"key": f"{SPLIT}/Split-IQ3_S.gguf"})
+    assert part2("Q4_K_S").read_bytes() == table
+    (left,) = client.get("/api/library").json()
+    assert left["complete"] and left["frees"] == left["size"]
+
+
+def test_choosing_the_smaller_table_survives_an_update(client, wait, fake, split):
+    small = "ngram/Split-ngram-Q8_0.gguf"
+    (job,) = add(client, "Split-IQ3_S.gguf", repo=SPLIT, companions=[small])
+    wait(job, "completed")
+    assert part2("IQ3_S").read_bytes() == split[small]
+    split[small] = split[small][:-3] + b"new"
+    hub.clear_cache()
+    (update,) = client.get("/api/library/updates").json()
+    assert update["remote_key"] == "Split-IQ3_S.gguf" and small in update["companions"]
+    (job,) = add(client, update["remote_key"], repo=SPLIT, companions=update["companions"])
+    wait(job, "completed")
+    assert part2("IQ3_S").read_bytes() == split[small]
+
+
+def test_switching_tables_leaves_other_quants_alone(client, wait, fake, split):
+    for job in add(client, "Split-IQ3_S.gguf", "Split-Q4_K_S.gguf", repo=SPLIT):
+        wait(job, "completed")
+    (job,) = add(client, "Split-IQ3_S.gguf", repo=SPLIT, companions=["ngram/Split-ngram-Q8_0.gguf"])
+    wait(job, "completed")
+    assert part2("IQ3_S").read_bytes() == split["ngram/Split-ngram-Q8_0.gguf"]
+    assert part2("Q4_K_S").read_bytes() == split["ngram/Split-ngram-BF16.gguf"]
+
+
+def test_volume_without_hard_links_gets_copies(client, wait, fake, split, monkeypatch):
+    def refuse(*_):
+        raise OSError(95, "Operation not supported")
+
+    monkeypatch.setattr(downloader.os, "link", refuse)
+    for job in add(client, "Split-IQ3_S.gguf", "Split-Q4_K_S.gguf", repo=SPLIT):
+        assert wait(job, "completed", "failed")["status"] == "completed"
+    assert part2("IQ3_S").read_bytes() == part2("Q4_K_S").read_bytes()
+    assert not part2("IQ3_S").samefile(part2("Q4_K_S"))
+
+
+def test_space_check_counts_a_shared_table_once(client, fake, split, monkeypatch):
+    from collections import namedtuple
+
+    once = sum(map(len, split.values())) - len(split["ngram/Split-ngram-Q8_0.gguf"])
+    disk = namedtuple("disk", "total used free")
+    body = {"repo": SPLIT, "variants": ["Split-IQ3_S.gguf", "Split-Q4_K_S.gguf"]}
+    fake.delay.clear()
+    monkeypatch.setattr(downloader.shutil, "disk_usage", lambda _: disk(once, 0, once - 1))
+    assert client.post("/api/downloads", json=body).status_code == 409
+    monkeypatch.setattr(downloader.shutil, "disk_usage", lambda _: disk(once, 0, once))
+    # One at a time, so the second request has to notice what the queue will already bring.
+    for v in body["variants"]:
+        assert client.post("/api/downloads", json={**body, "variants": [v]}).status_code == 200
 
 
 # Library
