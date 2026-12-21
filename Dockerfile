@@ -13,7 +13,8 @@ COPY backend/app ./app
 COPY --from=web /web/dist ./static
 COPY docker-entrypoint.sh /usr/local/bin/
 
-ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
+ARG VERSION=dev
+ENV MODELVAULT_VERSION=$VERSION PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
     HOME=/data HF_HOME=/data/huggingface HF_HUB_DISABLE_TELEMETRY=1 \
     MODELS_DIR=/models DATA_DIR=/data STATIC_DIR=/app/static
 VOLUME ["/models", "/data"]

@@ -16,10 +16,18 @@ A model store for your NAS. Browse Hugging Face, pick a quant, and the GGUF file
 ```sh
 git clone https://github.com/Tech-Flicks/ModelVault && cd ModelVault
 cp .env.example .env      # set MODELS_PATH, PUID and PGID
-docker compose up -d --build
+docker compose up -d
 ```
 
+This pulls the ready-made image for Intel, AMD and ARM machines. To build it yourself, use `docker compose up -d --build`. NAS apps that only take a Compose file work too: paste [compose.yaml](compose.yaml), remove the `build: .` line and fill in the paths.
+
 Open `http://<nas>:8080` and create the admin account. Do this right away: until then, anyone who can reach the page can create it. You can also set `ADMIN_USERNAME` and `ADMIN_PASSWORD` before the first start.
+
+To update:
+
+```sh
+docker compose pull && docker compose up -d
+```
 
 ## Where the files go
 
@@ -53,6 +61,7 @@ Then use `models:/models` in the service. Keep `DATA_PATH` on a local disk, beca
 | --- | --- | --- |
 | `MODELS_PATH` | `./models` | Folder for the models |
 | `DATA_PATH` | `./data` | Accounts, settings and the queue |
+| `VERSION` | `latest` | Image version to run |
 | `PORT` | `8080` | |
 | `PUID`, `PGID`, `UMASK` | `1000`, `1000`, `002` | Owner and permissions of new files |
 | `HF_TOKEN` | | Hugging Face token. Can be set in the app instead |
@@ -66,6 +75,12 @@ If you have memory to spare, add `HF_XET_HIGH_PERFORMANCE: "1"` to the service's
 ## Sharing outside your network
 
 Put ModelVault behind a reverse proxy with HTTPS and set `PUBLIC_URL` to its address. Set `FORWARDED_ALLOW_IPS` to the proxy's IP so logins are marked secure and rate limits see the real visitor. Switch off response buffering in the proxy, since the files are large.
+
+## Releasing
+
+In GitHub, open **Actions > Release > Run workflow** and choose patch, minor or major. The workflow runs every test on `main`, publishes `ghcr.io/tech-flicks/modelvault` for amd64 and arm64 with the tags `1.2.3`, `1.2` and `latest`, then creates the `v1.2.3` tag and a GitHub release with generated notes. The first release is 0.1.0.
+
+GitHub keeps a new package private at first. After the first release, open the package's settings and change its visibility to public once, or nobody can pull it without signing in.
 
 ## Development
 
