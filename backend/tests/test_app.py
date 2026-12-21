@@ -211,6 +211,31 @@ def test_corrupt_download_never_reaches_the_library(client, wait, fake):
     wait(job, "completed")
 
 
+def test_file_is_checked_while_it_downloads(client, wait, fake):
+    db.set_setting("connections", 1)
+    fake.fail_after = None
+    real, seen = downloader.Partial.mark, []
+
+    def mark(self, i):
+        real(self, i)
+        seen.append(i)
+        if len(seen) == 3:
+            fake.delay.clear()
+
+    downloader.Partial.mark = mark
+    try:
+        (job,) = add(client, "Tiny-Q8_0.gguf")
+        end = time.time() + 10
+        while not (task := downloader.manager.tasks.get(job)) or task.checked < 3 * downloader.CHUNK:
+            assert time.time() < end
+            time.sleep(0.01)
+        assert wait(job, "downloading")
+        fake.delay.set()
+        wait(job, "completed")
+    finally:
+        downloader.Partial.mark = real
+
+
 def test_cancel_removes_the_partial_file(client, wait, fake):
     fake.delay.clear()
     (job,) = add(client, "Tiny-Q8_0.gguf")

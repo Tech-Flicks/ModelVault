@@ -1,8 +1,8 @@
 """The download queue.
 
 Each job is one quant with everything it needs. A file is fetched in fixed-size chunks into
-`<models>/.modelvault/partial`, checked against the SHA-256 Hugging Face publishes, and only then
-renamed into place, so anything visible in the models folder is a finished file.
+`<models>/.modelvault/partial`, checked along the way against the SHA-256 Hugging Face publishes, and
+only then renamed into place, so anything visible in the models folder is a finished file.
 
 Two engines share the same partial file, so either can continue what the other started:
 
@@ -70,6 +70,7 @@ class Partial:
         self.note = path.with_suffix(".json")
         self.count = max(1, -(-size // CHUNK))
         self.lock = threading.Lock()
+        self.added = threading.Condition(self.lock)
         self.done: set[int] = set()
         path.parent.mkdir(parents=True, exist_ok=True)
         try:
@@ -96,6 +97,11 @@ class Partial:
             tmp = self.note.with_suffix(".tmp")
             tmp.write_text(json.dumps({"identity": self.identity, "size": self.size, "done": sorted(self.done)}))
             tmp.replace(self.note)
+            self.added.notify_all()
+
+    def wait_for(self, i: int, timeout: float) -> bool:
+        with self.lock:
+            return self.added.wait_for(lambda: i in self.done, timeout)
 
     def missing(self) -> list[int]:
         with self.lock:
@@ -125,6 +131,55 @@ def sha256_file(path: Path, stop: threading.Event | None = None, progress=None) 
     return h.hexdigest()
 
 
+class Checksum:
+    """Hashes a partial file in order while it is still downloading.
+
+    Fresh chunks are still in memory then. Reading a large file back once it is complete can take
+    longer than the download, because by that time it has to come from the disk.
+    """
+
+    def __init__(self, task: "Task", part: Partial):
+        self.task, self.part = task, part
+        self.hash = hashlib.sha256()
+        self.halt = threading.Event()
+        self.error: Exception | None = None
+        self.thread = threading.Thread(target=self._work, name=f"checksum-{task.id}", daemon=True)
+        self.thread.start()
+
+    def _work(self) -> None:
+        try:
+            for i in range(self.part.count):
+                while not self.part.wait_for(i, 0.5):
+                    if self.halt.is_set():
+                        return
+                offset, end = self.part.bounds(i)
+                while offset < end:
+                    if self.halt.is_set():
+                        return
+                    block = os.pread(self.part.fd, end - offset, offset)
+                    if not block:
+                        raise OSError("the partial file is shorter than expected")
+                    self.hash.update(block)
+                    offset += len(block)
+                    self.task.checked += len(block)
+        except Exception as e:
+            self.error = e
+
+    def result(self) -> str:
+        """Call once every chunk is on disk."""
+        while self.thread.is_alive():
+            if self.task.stop.is_set():
+                raise Stopped
+            self.thread.join(0.1)
+        if self.error:
+            raise self.error
+        return self.hash.hexdigest()
+
+    def close(self) -> None:
+        self.halt.set()
+        self.thread.join()  # it must not read from a closed file
+
+
 class Task:
     """A running job: its stop switch and its live numbers."""
 
@@ -137,7 +192,7 @@ class Task:
         self.finished_bytes = 0  # files already in place
         self.current = 0  # bytes of the file in progress
         self.file = ""
-        self.checked = 0
+        self.checked = 0  # bytes of that file already hashed
         self.samples: deque[tuple[float, int]] = deque(maxlen=40)
         self.received = 0
         self.engine = None
@@ -451,7 +506,7 @@ class Manager:
     def _file(self, task: Task, index: int, f: dict) -> None:
         repo, rel = task.job["repo"], f"{task.job['repo']}/{f['path']}"
         target = config.MODELS_DIR / rel
-        task.file, task.current = f["path"], 0
+        task.file, task.current, task.checked = f["path"], 0, 0
         with self.lock:
             path_lock = self.path_locks.setdefault(f"{repo}/{f.get('source') or f['path']}", threading.Lock())
         # Two quants can share a projector or a table: the second job waits, then finds it.
@@ -469,14 +524,23 @@ class Manager:
                 self._record(task, rel, f)
                 return
             part = Partial(config.PARTIAL_DIR / str(task.id) / f"{index}.part", f["size"], f["sha256"] or task.job["revision"])
+            checksum = Checksum(task, part) if f["sha256"] else None
+            matches = True
             try:
                 task.current = part.done_bytes()
                 if part.missing():
                     self._fetch(task, f, part)
+                if checksum:
+                    self._phase(task, "verifying")
                 os.fsync(part.fd)
+                if checksum:
+                    matches = checksum.result() == f["sha256"]
+                    self._phase(task, "downloading")
             finally:
+                if checksum:
+                    checksum.close()
                 part.close()
-            if f["sha256"] and not self._verify(task, part.path, f):
+            if not matches:
                 part.discard()
                 raise DownloadError("The file did not match Hugging Face's checksum, so it was thrown away. Retry the download.")
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -487,6 +551,7 @@ class Manager:
             path_lock.release()
 
     def _verify(self, task: Task, path: Path, f: dict) -> bool:
+        """Check a file that was already in the library folder."""
         self._phase(task, "verifying")
         task.checked = 0
 
