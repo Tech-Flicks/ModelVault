@@ -9,12 +9,13 @@ HUB = FakeHub()
 # huggingface_hub reads these once, on import.
 os.environ["HF_ENDPOINT"] = HUB.url
 os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
-for name in ("HF_TOKEN", "HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy", "ALL_PROXY", "all_proxy"):
+os.environ["AA_ENDPOINT"] = HUB.url + "/aa"
+for name in ("HF_TOKEN", "AA_API_KEY", "HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy", "ALL_PROXY", "all_proxy"):
     os.environ.pop(name, None)
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app import auth, config, downloader, hub, library, main, shares  # noqa: E402
+from app import auth, config, downloader, hub, library, main, scores, shares  # noqa: E402
 
 PASSWORD = "correct horse"
 
@@ -34,6 +35,7 @@ def fake():
     }
     HUB.extra = {"Acme/Tiny-GGUF": {"tags": ["base_model:Base/Tiny", "base_model:quantized:Base/Tiny"]}}
     HUB.fail_after, HUB.corrupt = None, False
+    HUB.aa_models = []
     HUB.requests.clear()
     HUB.delay.set()
     yield HUB
@@ -49,6 +51,7 @@ def client(fake, tmp_path, monkeypatch):
     monkeypatch.setattr(downloader, "RESERVE", 0)
     config.MODELS_DIR.mkdir()
     hub.clear_cache()
+    monkeypatch.setattr(scores, "_failed", None)
     library.checks.clear()
     auth.login_limit.failures.clear()
     shares.unlock_limit.failures.clear()

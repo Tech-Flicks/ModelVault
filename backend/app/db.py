@@ -75,6 +75,7 @@ CREATE TABLE IF NOT EXISTS shares (
 
 DEFAULT_SETTINGS = {
     "hf_token": "",
+    "aa_api_key": "",
     "engine": "auto",  # auto: Xet with HTTP fallback. http: parallel range requests only.
     "max_active": 2,
     "connections": 8,
@@ -111,7 +112,7 @@ def transaction():
 def init() -> None:
     config.DATA_DIR.mkdir(parents=True, exist_ok=True)
     connect().executescript(SCHEMA)
-    # The database holds password hashes and the Hugging Face token.
+    # The database holds password hashes, the Hugging Face token and the Artificial Analysis key.
     (config.DATA_DIR / "modelvault.db").chmod(0o600)
     connect().execute("DELETE FROM sessions WHERE expires_at < ?", (time.time(),))
 

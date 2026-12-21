@@ -4,10 +4,10 @@ import { ArrowDownToLine, Check, ExternalLink, Heart, Lock } from 'lucide-react'
 import { marked } from 'marked'
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
-import { api, type Companion, isActive, type Model, type ModelSummary, queryClient, useDownloads, useLibrary, useStorage, useUser, type Variant } from '../api'
+import { api, type Companion, isActive, type Model, type ModelSummary, queryClient, type Scores, useDownloads, useLibrary, useStorage, useUser, type Variant } from '../api'
 import { fit, fitLabel, memoryNeeded, quality, recommend } from '../fit'
-import { ago, bytes, context, count, params, task } from '../format'
-import { Button, cx, Empty, Logo, Problem, Spinner, useAction } from '../ui'
+import { ago, bytes, context, count, params, score, task } from '../format'
+import { Button, cx, Empty, Logo, Problem, ScoreCredit, Spinner, useAction } from '../ui'
 import { ModelCard } from './Store'
 
 export function ModelPage() {
@@ -47,6 +47,8 @@ export function ModelPage() {
         {m.updated_at && <Fact label="Updated">{ago(m.updated_at)}</Fact>}
       </dl>
 
+      {m.aa && <Intelligence scores={m.aa} />}
+
       {m.gated && (
         <p className="panel mt-6 flex items-start gap-3 p-4 text-sm">
           <Lock size={16} className="text-warn mt-0.5 shrink-0" />
@@ -70,6 +72,23 @@ const Fact = ({ label, children }: { label: string; children: ReactNode }) => (
     <dd className="mt-0.5 flex items-center gap-1.5 font-semibold">{children}</dd>
   </div>
 )
+
+function Intelligence({ scores: s }: { scores: Scores }) {
+  return (
+    <section className="panel mt-6 p-4" aria-label="Intelligence scores">
+      <dl className="flex flex-wrap gap-x-8 gap-y-3">
+        <Fact label="Intelligence Index">{score(s.score)}</Fact>
+        {s.rank && <Fact label="Rank">#{s.rank} <span className="text-muted font-normal">of {s.ranked}</span></Fact>}
+        {s.coding != null && <Fact label="Coding">{score(s.coding)}</Fact>}
+        {s.agentic != null && <Fact label="Agentic">{score(s.agentic)}</Fact>}
+        {s.others.map((o, i) => <Fact key={i} label={o.setting ? `Index, “${o.setting}”` : 'Index, default'}>{score(o.score)}</Fact>)}
+      </dl>
+      <p className="text-muted mt-3 text-xs">
+        By <ScoreCredit slug={s.slug} /> for the original {s.name}{s.setting && `, tested on the setting “${s.setting}”`}. Smaller quants can perform worse.
+      </p>
+    </section>
+  )
+}
 
 /** The base repository has no GGUF files, so offer the ones people made from it. */
 function Quantizations({ repo }: { repo: string }) {

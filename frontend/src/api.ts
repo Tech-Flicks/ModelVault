@@ -51,11 +51,31 @@ export interface AuthState {
   user: User | null
   version: string
 }
+/** Artificial Analysis scores of the original model. */
+export interface Scores {
+  score: number
+  coding: number | null
+  agentic: number | null
+  setting: string | null
+  rank: number | null
+  ranked: number
+  name: string
+  slug: string | null
+  others: { setting: string | null; score: number }[]
+}
+export interface ScoreStatus {
+  enabled: boolean
+  models: number
+  updated_at: number | null
+  version: number | string | null
+  error: string | null
+}
 export interface ModelSummary {
   id: string
   owner: string
   name: string
   base_model: string | null
+  aa: Scores | null
   logo_org: string
   downloads: number | null
   likes: number | null
@@ -158,6 +178,7 @@ export const isActive = (j: Job) => ACTIVE.includes(j.status)
 
 export const useAuth = () => useQuery({ queryKey: ['auth'], queryFn: () => api<AuthState>('/auth/state') })
 export const useUser = () => useAuth().data!.user!
+export const useScores = () => useQuery({ queryKey: ['scores'], queryFn: () => api<ScoreStatus>('/scores'), staleTime: 60_000 })
 export const useStorage = () =>
   useQuery({ queryKey: ['storage'], queryFn: () => api<Storage>('/storage'), refetchInterval: 30_000 })
 export const useLibrary = () =>

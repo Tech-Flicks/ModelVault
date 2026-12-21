@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { LogOut, Trash2 } from 'lucide-react'
 import { type FormEvent, type ReactNode, useState } from 'react'
 import { signOut } from '../App'
-import { api, queryClient, useAuth, type User, useUser } from '../api'
+import { api, queryClient, useAuth, type User, useScores, useUser } from '../api'
 import { ago } from '../format'
 import { applyTheme, savedTheme, type Theme } from '../theme'
 import { Button, Dialog, Field, PageTitle, Problem, Spinner, useAction } from '../ui'
@@ -14,6 +14,8 @@ interface Config {
   speed_limit_mbps: number
   hf_token_source: 'settings' | 'environment' | null
   hf_token_hint: string | null
+  aa_api_key_source: 'settings' | 'environment' | null
+  aa_api_key_hint: string | null
 }
 
 const Section = ({ title, about, children }: { title: string; about?: ReactNode; children: ReactNode }) => (
@@ -70,6 +72,7 @@ function Server() {
   return (
     <>
       <Token config={data} />
+      <ScoresKey config={data} />
       <Speed config={data} />
     </>
   )
@@ -104,6 +107,47 @@ function Token({ config }: { config: Config }) {
         <Button type="submit" className="h-10" busy={busy} disabled={!value.trim()}>Test and save</Button>
       </form>
       <a className="text-accent mt-3 inline-block text-sm underline" href="https://huggingface.co/settings/tokens" target="_blank" rel="noreferrer">Create a token on Hugging Face</a>
+    </Section>
+  )
+}
+
+function ScoresKey({ config }: { config: Config }) {
+  const { busy, run } = useAction()
+  const [value, setValue] = useState('')
+  const scores = useScores().data
+  const save = (aa_api_key: string, done: string) =>
+    run(async () => {
+      await api('/settings', 'PUT', { aa_api_key })
+      setValue('')
+      await queryClient.invalidateQueries()
+    }, done)
+  return (
+    <Section title="Intelligence scores" about="Optional. Shows Artificial Analysis scores and ranks in the store. Without a key, the store works as usual.">
+      {config.aa_api_key_source && (
+        <>
+          <p className="mb-4 flex flex-wrap items-center gap-3 text-sm">
+            <span>
+              Using the key ending in <code className="font-mono">{config.aa_api_key_hint}</code>
+              {config.aa_api_key_source === 'environment' && ', from the AA_API_KEY variable'}.
+              {scores?.updated_at && ` ${scores.models} ranked models, updated ${ago(scores.updated_at)}.`}
+            </span>
+            {config.aa_api_key_source === 'settings' && <Button look="danger" busy={busy} onClick={() => save('', 'Key removed')}>Remove</Button>}
+          </p>
+          {scores?.error && <p className="text-warn mb-4 text-sm">The last update failed. {scores.error}</p>}
+        </>
+      )}
+      <form className="flex items-end gap-3" onSubmit={(e) => { e.preventDefault(); save(value.trim(), 'Key works and is saved') }}>
+        <div className="grow">
+          <Field label={config.aa_api_key_source ? 'Replace key' : 'API key'}>
+            <input type="password" autoComplete="off" value={value} onChange={(e) => setValue(e.target.value)} className="field font-mono" />
+          </Field>
+        </div>
+        <Button type="submit" className="h-10" busy={busy} disabled={!value.trim()}>Test and save</Button>
+      </form>
+      <p className="text-muted mt-3 text-xs">
+        The free plan is enough: the list is fetched once a day. It is for internal use only, so scores never appear on share pages.
+      </p>
+      <a className="text-accent mt-2 inline-block text-sm underline" href="https://artificialanalysis.ai/data-api" target="_blank" rel="noreferrer">Get a free key from Artificial Analysis</a>
     </Section>
   )
 }

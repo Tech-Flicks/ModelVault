@@ -3,6 +3,7 @@
     cd backend && python -m tests.live_check
 """
 
+import json
 import os
 import sys
 import tempfile
@@ -14,7 +15,7 @@ os.environ["MODELS_DIR"] = f"{_tmp.name}/models"
 os.environ["DATA_DIR"] = f"{_tmp.name}/data"
 Path(_tmp.name, "models").mkdir()
 
-from app import config, db, downloader, hub, library  # noqa: E402
+from app import config, db, downloader, hub, library, scores  # noqa: E402
 
 REPO = "ggml-org/models"
 SPLIT = "tinyllamas/split/stories15M-q8_0.gguf"
@@ -68,6 +69,19 @@ def main() -> None:
     check("quants that share a table are complete", m["variants"] and all(v["complete"] and v["table_part"] for v in m["variants"]),
           [v["quant"] for v in m["variants"]])
     check("the table is chosen by default", any(k.startswith("ngram/") for k in m["default_companions"]), m["default_companions"])
+
+    # Artificial Analysis needs a key, so use their spelling of some names with made-up scores.
+    names = [("Qwen4 35B A3B (Xhigh)", "Alibaba"), ("Qwen3.5 122B A10B (Reasoning)", "Alibaba"), ("Gemma 4 31B (Reasoning)", "Google"),
+             ("gpt-oss-120b (High)", "OpenAI"), ("Llama 3.3 Instruct 70B", "Meta")]
+    listed = [{"name": n, "slug": n, "creator": c, "score": 50 - i, "coding": None, "agentic": None} for i, (n, c) in enumerate(names)]
+    scores._file().write_text(json.dumps({"at": time.time(), "version": 0, "models": listed}))
+    db.set_setting("aa_api_key", "unused")
+    check("scores match the repository with a shared table", scores.annotate([m])[0]["aa"])
+    ranked = scores.search("", "", "", "", "")["models"]
+    check("sorting by score finds every model", [r["aa"]["rank"] for r in ranked] == [1, 2, 3, 4, 5], [r["id"] for r in ranked])
+    found = scores.search("qwen4", "", "", "", "")["models"]
+    check("a search can be sorted by score", found, [r["id"] for r in found][:8])
+    db.set_setting("aa_api_key", "")
 
     manager.start()
     (split,) = manager.add(REPO, "main", [SPLIT], None, "check")

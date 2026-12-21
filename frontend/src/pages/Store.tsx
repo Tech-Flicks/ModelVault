@@ -1,10 +1,10 @@
 import { useInfiniteQuery } from '@tanstack/react-query'
-import { ArrowDownToLine, Heart, Lock, Search } from 'lucide-react'
+import { ArrowDownToLine, Gauge, Heart, Lock, Search } from 'lucide-react'
 import { type FormEvent, useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
-import { api, type ModelSummary, useLibrary } from '../api'
-import { ago, count, params, task } from '../format'
-import { Button, cx, Empty, Logo, Problem, Spinner, useToast } from '../ui'
+import { api, type ModelSummary, useLibrary, useScores } from '../api'
+import { ago, count, params, score, task } from '../format'
+import { Button, cx, Empty, Logo, Problem, ScoreCredit, Spinner, useToast } from '../ui'
 
 interface Match {
   repo: string
@@ -20,6 +20,7 @@ const SORTS = [
   ['updated', 'Recently updated'],
   ['new', 'Newest'],
 ]
+const BY_SCORE = ['score', 'Highest intelligence score']
 const SIZES = [
   ['', 'Any size'],
   ['max:4B', 'Up to 4B'],
@@ -47,7 +48,11 @@ export function Store() {
   const navigate = useNavigate()
   const toast = useToast()
   const q = url.get('q') ?? ''
-  const sort = url.get('sort') ?? (q ? 'downloads' : 'trending')
+  const scores = useScores().data
+  const usual = q ? 'downloads' : 'trending'
+  const asked = url.get('sort') ?? usual
+  // A bookmarked sort may outlive the key it needs.
+  const sort = asked === 'score' && scores && !scores.enabled ? usual : asked
   const size = url.get('size') ?? ''
   const kind = url.get('task') ?? ''
   const author = url.get('author') ?? ''
@@ -115,16 +120,30 @@ export function Store() {
       </form>
 
       <div className="mt-4 mb-6 flex flex-wrap items-center gap-2">
-        <Pick label="Sort" value={sort} options={SORTS} onChange={(v) => set('sort', v)} />
+        <Pick label="Sort" value={sort} options={scores?.enabled || sort === 'score' ? [...SORTS, BY_SCORE] : SORTS} onChange={(v) => set('sort', v)} />
         <Pick label="Model size" value={size} options={SIZES} onChange={(v) => set('size', v)} />
         <Pick label="Type" value={kind} options={TASKS} onChange={(v) => set('task', v)} />
         {author && <Button onClick={() => set('author', '')}>By {author} ✕</Button>}
       </div>
 
+      {sort === 'score' && (
+        <p className="text-muted mb-4 text-sm">
+          {q || author
+            ? 'Only models with a score are listed.'
+            : 'The most downloaded GGUF version of each ranked model. Models without a score are not listed.'}
+        </p>
+      )}
+
       {results.isPending ? (
         <Spinner label="Asking Hugging Face" />
       ) : results.isError && !models.length ? (
         <Problem error={results.error} retry={results.refetch} />
+      ) : !models.length && sort === 'score' ? (
+        !results.hasNextPage && (
+          <Empty title="No scored models match">
+            {scores?.models === 0 ? 'The scores have not been loaded yet. Try again in a minute.' : 'Try another sort order to see models without a score.'}
+          </Empty>
+        )
       ) : !models.length ? (
         <Empty title="No GGUF models match">Try fewer words, or widen the size and type filters.</Empty>
       ) : (
@@ -136,6 +155,11 @@ export function Store() {
         <div className="mt-6 text-center">
           <Button busy={results.isFetchingNextPage} onClick={() => results.fetchNextPage()}>Show more</Button>
         </div>
+      )}
+      {models.some((m) => m.aa) && (
+        <p className="text-muted mt-6 text-xs">
+          Intelligence scores and ranks by <ScoreCredit />. They are for the original model. Smaller quants can perform worse.
+        </p>
       )}
     </>
   )
@@ -166,6 +190,16 @@ export function ModelCard({ model: m, owned }: { model: ModelSummary; owned?: bo
           {owned && <span className="text-accent font-medium"> · In your library</span>}
         </p>
         <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm">
+          {m.aa && (
+            <span
+              className="flex items-center gap-1.5 font-semibold"
+              title={`Artificial Analysis Intelligence Index of ${m.aa.name}${m.aa.setting ? ` (${m.aa.setting})` : ''}`}
+            >
+              <Gauge size={14} className="text-accent" />
+              {score(m.aa.score)}
+              {m.aa.rank && <span className="text-muted font-normal">#{m.aa.rank}</span>}
+            </span>
+          )}
           <span className="flex items-center gap-1.5" title="Downloads in the last 30 days"><ArrowDownToLine size={14} className="text-muted" />{count(m.downloads)}</span>
           <span className="flex items-center gap-1.5" title="Likes"><Heart size={14} className="text-muted" />{count(m.likes)}</span>
           <span className="text-muted">{facts.join(' · ')}</span>

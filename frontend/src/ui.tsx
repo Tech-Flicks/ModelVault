@@ -207,6 +207,18 @@ export function ToastHost({ children }: { children: ReactNode }) {
   )
 }
 
+/** Artificial Analysis asks for a visible credit wherever its scores appear. */
+export const ScoreCredit = ({ slug }: { slug?: string | null }) => (
+  <a
+    href={`https://artificialanalysis.ai/${slug ? `models/${encodeURIComponent(slug)}` : ''}`}
+    target="_blank"
+    rel="noreferrer"
+    className="text-accent underline"
+  >
+    Artificial Analysis
+  </a>
+)
+
 /** Run a change, then tell the user how it went. */
 export function useAction() {
   const toast = useToast()
