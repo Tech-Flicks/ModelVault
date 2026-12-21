@@ -17,6 +17,8 @@ ARG VERSION=dev
 ENV MODELVAULT_VERSION=$VERSION PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
     HOME=/data HF_HOME=/data/huggingface HF_HUB_DISABLE_TELEMETRY=1 \
     MODELS_DIR=/models DATA_DIR=/data STATIC_DIR=/app/static
+# Unraid shows this image next to the container.
+LABEL net.unraid.docker.icon="https://raw.githubusercontent.com/Tech-Flicks/ModelVault/main/frontend/public/icon.png"
 VOLUME ["/models", "/data"]
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s \
