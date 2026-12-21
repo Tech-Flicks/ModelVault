@@ -30,7 +30,7 @@ from . import config, db, hub, quants
 
 log = logging.getLogger("modelvault.downloads")
 
-CHUNK = 32 * 1024 * 1024
+CHUNK = 8 * 1024 * 1024  # also the most each connection has to repeat after a pause or restart
 RESERVE = 1024**3  # never fill the volume to the last byte
 RETRIES = 6
 ACTIVE = ("queued", "downloading", "verifying", "paused")
@@ -182,6 +182,7 @@ class Manager:
         db.run("UPDATE jobs SET status = 'queued' WHERE status IN ('downloading', 'verifying')")
         self.thread = threading.Thread(target=self._schedule, name="scheduler", daemon=True)
         self.thread.start()
+        self.wake.set()
 
     def shutdown(self) -> None:
         self.closing = True
