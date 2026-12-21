@@ -240,26 +240,35 @@ class Manager:
         if missing := [k for k in (*keys, *extra_keys) if k not in by_key and k not in extra_by_key]:
             raise HTTPException(404, f"{missing[0]} is no longer in this repository. Reload the page.")
         extras = [f for k in extra_keys if k in extra_by_key for f in extra_by_key[k]["files"]]
+        # Where quants need a table as one of their parts, it is saved under that part's name.
+        table = None
+        if any(v.get("table_part") for v in info["variants"]):
+            tables = {c["key"]: c["files"][0] for c in info["companions"] if c["kind"] == "table"}
+            chosen = next(k for k in (*extra_keys, *info["default_companions"]) if k in tables)
+            table = tables[chosen]
+            extras = [f for f in extras if f["path"] not in tables]
 
+        can_link = links_work()
+        waiting, planned = self._waiting(can_link)
         plans, needed = [], 0
-        planned: set[str] = set()
         for key in keys:
             v = by_key.get(key) or extra_by_key[key]
             if not v["complete"]:
                 raise HTTPException(
                     422, f"{v['name']} is missing parts on Hugging Face ({len(v['files'])} of {v['shards']} uploaded)."
                 )
-            files = list({f["path"]: f for f in [*v["files"], *extras]}.values())
+            parts = v["files"]
+            if v.get("table_part"):
+                parts = [*parts, {**table, "path": v["table_part"], "source": table["path"]}]
+                parts.sort(key=lambda f: f["path"])
+            files = list({f["path"]: f for f in [*parts, *extras]}.values())
             for f in files:
-                if f["path"] not in planned and not self._in_place(repo, f):
+                content = stored_once(repo, f, can_link)
+                if content not in planned and not self._in_place(repo, f) and not (can_link and self._twin(repo, f)):
                     needed += f["size"]
-                planned.add(f["path"])
+                planned.add(content)
             plans.append((v["quant"] or v["name"], files))
 
-        waiting = sum(
-            max(0, j["total_bytes"] - j["done_bytes"])
-            for j in db.all("SELECT total_bytes, done_bytes FROM jobs WHERE status IN ('queued', 'downloading', 'verifying')")
-        )
         free = shutil.disk_usage(config.MODELS_DIR).free - RESERVE - waiting
         if needed > free:
             raise HTTPException(
@@ -287,6 +296,21 @@ class Manager:
             raise HTTPException(409, "This is already in the download queue.")
         self.wake.set()
         return ids
+
+    def _waiting(self, can_link: bool) -> tuple[int, set[str]]:
+        """Bytes the queue still has to write, and the content it is going to bring."""
+        total, coming = 0, set()
+        for j in db.all(
+            "SELECT repo, files, total_bytes, done_bytes FROM jobs WHERE status IN ('queued', 'downloading', 'verifying') ORDER BY id"
+        ):
+            left = j["total_bytes"] - j["done_bytes"]
+            for f in json.loads(j["files"]):
+                content = stored_once(j["repo"], f, can_link)
+                if not self._in_place(j["repo"], f) and (content in coming or (can_link and self._twin(j["repo"], f))):
+                    left -= f["size"]
+                coming.add(content)
+            total += max(0, left)
+        return total, coming
 
     def _job(self, job_id: int) -> dict:
         job = db.one("SELECT * FROM jobs WHERE id = ?", (job_id,))
@@ -398,13 +422,39 @@ class Manager:
         known = db.one("SELECT sha256 FROM files WHERE path = ?", (f"{repo}/{f['path']}",))
         return not (known and f["sha256"] and known["sha256"] != f["sha256"])
 
+    @staticmethod
+    def _twin(repo: str, f: dict) -> Path | None:
+        """The same table, already on the volume for another quant."""
+        if not f.get("source") or not f["sha256"]:
+            return None
+        rel = f"{repo}/{f['path']}"
+        for r in db.all("SELECT path FROM files WHERE repo = ? AND sha256 = ? AND path != ?", (repo, f["sha256"], rel)):
+            path = config.MODELS_DIR / r["path"]
+            if path.is_file() and path.stat().st_size == f["size"]:
+                return path
+        return None
+
+    def _link(self, task: Task, twin: Path, target: Path) -> bool:
+        tmp = config.PARTIAL_DIR / str(task.id) / "link"
+        try:
+            tmp.parent.mkdir(parents=True, exist_ok=True)
+            tmp.unlink(missing_ok=True)
+            os.link(twin, tmp)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            tmp.replace(target)
+            tmp.unlink(missing_ok=True)  # replacing a link to the same file leaves both names
+            return True
+        except OSError as e:
+            log.warning("could not link %s, downloading it again: %s", target, e)
+            return False
+
     def _file(self, task: Task, index: int, f: dict) -> None:
         repo, rel = task.job["repo"], f"{task.job['repo']}/{f['path']}"
         target = config.MODELS_DIR / rel
         task.file, task.current = f["path"], 0
         with self.lock:
-            path_lock = self.path_locks.setdefault(rel, threading.Lock())
-        # Two quants of a vision model share one projector: the second job waits, then finds it.
+            path_lock = self.path_locks.setdefault(f"{repo}/{f.get('source') or f['path']}", threading.Lock())
+        # Two quants can share a projector or a table: the second job waits, then finds it.
         while not path_lock.acquire(timeout=0.5):
             if task.stop.is_set():
                 raise Stopped
@@ -415,6 +465,9 @@ class Manager:
                     if not known:
                         self._record(task, rel, f)
                     return
+            if (twin := self._twin(repo, f)) and self._link(task, twin, target):
+                self._record(task, rel, f)
+                return
             part = Partial(config.PARTIAL_DIR / str(task.id) / f"{index}.part", f["size"], f["sha256"] or task.job["revision"])
             try:
                 task.current = part.done_bytes()
@@ -457,12 +510,12 @@ class Manager:
         db.run(
             "INSERT OR REPLACE INTO files (path, repo, remote_path, revision, size, sha256, logo_org, downloaded_at, verified_at)"
             " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (rel, task.job["repo"], f["path"], task.job["revision"], f["size"], f["sha256"], task.job["logo_org"],
+            (rel, task.job["repo"], f.get("source") or f["path"], task.job["revision"], f["size"], f["sha256"], task.job["logo_org"],
              now, now if f["sha256"] else None),
         )
 
     def _fetch(self, task: Task, f: dict, part: Partial) -> None:
-        url = f"{config.HF_ENDPOINT}/{task.job['repo']}/resolve/{task.job['revision']}/{quote(f['path'])}"
+        url = f"{config.HF_ENDPOINT}/{task.job['repo']}/resolve/{task.job['revision']}/{quote(f.get('source') or f['path'])}"
         settings = db.get_settings()
         failures = 0
         use_xet = settings["engine"] == "auto"
@@ -601,6 +654,29 @@ class Manager:
             raise Stopped
         if errors:
             raise errors[0]
+
+
+def stored_once(repo: str, f: dict, can_link: bool) -> str:
+    """Files with the same answer take up space only once."""
+    return f"{repo}/{(can_link and f.get('source')) or f['path']}"
+
+
+def links_work() -> bool:
+    """Whether the models volume supports hard links. Some network shares do not."""
+    a, b = (config.PARTIAL_DIR / f"link-{threading.get_ident()}-{n}" for n in "ab")
+    try:
+        config.PARTIAL_DIR.mkdir(parents=True, exist_ok=True)
+        a.touch()
+        os.link(a, b)
+        return True
+    except OSError:
+        return False
+    finally:
+        for p in (a, b):
+            try:
+                p.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def runs(indexes: list[int]) -> list[tuple[int, int]]:

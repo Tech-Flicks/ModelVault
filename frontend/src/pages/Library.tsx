@@ -2,16 +2,17 @@ import { useQuery } from '@tanstack/react-query'
 import { ArrowUpCircle, Download, Link2, ShieldCheck, Terminal, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router'
-import { api, type LibraryItem, queryClient, type Share, useLibrary, useUser } from '../api'
+import { api, type LibraryItem, queryClient, type Share, useLibrary, useStorage, useUser } from '../api'
 import { ago, bytes, context, params } from '../format'
 import { Button, CopyButton, cx, Dialog, Empty, Field, Logo, PageTitle, Problem, Spinner, useAction } from '../ui'
 import { shareUrl } from './Links'
 
 type Open = { kind: 'share' | 'run' | 'delete' | 'files'; item: LibraryItem } | null
-interface Update { key: string; repo: string; remote_key: string }
+interface Update { key: string; repo: string; remote_key: string; companions: string[] }
 
 export function Library() {
   const { data: items, error, refetch } = useLibrary()
+  const used = useStorage().data?.models
   const [open, setOpen] = useState<Open>(null)
   const [filter, setFilter] = useState('')
   const updates = useQuery({ queryKey: ['updates'], queryFn: () => api<Update[]>('/library/updates'), enabled: false })
@@ -20,7 +21,6 @@ export function Library() {
   if (!items) return <Spinner label="Reading the models folder" />
 
   const shown = items.filter((i) => `${i.folder} ${i.name}`.toLowerCase().includes(filter.toLowerCase()))
-  const total = items.reduce((n, i) => n + i.size, 0)
   const checkUpdates = () =>
     run(async () => {
       const r = await updates.refetch()
@@ -44,7 +44,7 @@ export function Library() {
       ) : (
         <>
           <p className="text-muted mb-4 text-sm">
-            {items.length} {items.length === 1 ? 'model' : 'models'}, {bytes(total)}.
+            {items.length} {items.length === 1 ? 'model' : 'models'}{used !== undefined && `, ${bytes(used)}`}.
             {updates.data && ` ${updates.data.length ? `${updates.data.length} can be updated.` : 'Everything is up to date.'}`}
           </p>
           <ul className="space-y-3">
@@ -76,7 +76,7 @@ function Row({ item: i, update, open }: { item: LibraryItem; update?: Update; op
     })
   const applyUpdate = () =>
     run(async () => {
-      await api('/downloads', 'POST', { repo: update!.repo, variants: [update!.remote_key] })
+      await api('/downloads', 'POST', { repo: update!.repo, variants: [update!.remote_key], companions: update!.companions })
       queryClient.invalidateQueries({ queryKey: ['downloads'] })
       queryClient.removeQueries({ queryKey: ['updates'] })
       navigate('/downloads')
@@ -226,7 +226,7 @@ function DeleteDialog({ item, onClose }: { item: LibraryItem; onClose: () => voi
   return (
     <Dialog title="Delete this model?" onClose={onClose}>
       <p className="text-sm">
-        <b className="font-mono break-all">{item.name}</b> is removed from the NAS and {bytes(item.size)} is freed. Links to it stop working.
+        <b className="font-mono break-all">{item.name}</b> is removed from the NAS and {bytes(item.frees)} is freed.{item.frees < item.size && ' The part it shares with another quant stays.'} Links to it stop working.
       </p>
       <div className="mt-5 flex justify-end gap-2">
         <Button onClick={onClose}>Keep it</Button>

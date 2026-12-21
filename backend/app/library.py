@@ -38,7 +38,8 @@ def _scan() -> dict[str, list[dict]]:
             rel = os.path.relpath(full, config.MODELS_DIR).replace(os.sep, "/")
             parts = rel.split("/")
             folder = "/".join(parts[:2] if len(parts) > 2 else parts[:-1])
-            folders.setdefault(folder, []).append({"path": rel, "size": st.st_size, "mtime": st.st_mtime})
+            folders.setdefault(folder, []).append({"path": rel, "size": st.st_size, "mtime": st.st_mtime,
+                                                   "inode": (st.st_dev, st.st_ino), "links": st.st_nlink})
     return folders
 
 
@@ -76,6 +77,8 @@ def items() -> list[dict]:
                     "logo_org": rec["logo_org"] if rec else folder.split("/")[0] if looks_like_repo else None,
                     "quant": v["quant"],
                     "size": v["size"],
+                    # A table shared with another quant stays on disk until the last one is deleted.
+                    "frees": sum(f["size"] for f in v["files"] if f["links"] == 1),
                     "files": [{"path": f["path"], "size": f["size"]} for f in v["files"]],
                     "shards": v["shards"],
                     "complete": v["complete"],
@@ -183,22 +186,30 @@ def updates() -> list[dict]:
                 remote[repo] = None  # removed or renamed upstream: keep the local copy
         if not remote[repo]:
             continue
-        hashes = {f["path"]: f["sha256"] for v in remote[repo]["variants"] for f in v["files"]}
-        for f in item["files"]:
-            rec = db.one("SELECT remote_path, sha256 FROM files WHERE path = ?", (f["path"],))
-            latest = rec and hashes.get(rec["remote_path"])
-            if latest and rec["sha256"] and latest != rec["sha256"]:
-                out.append({"key": item["key"], "repo": repo, "remote_key": quants.shard_info(rec["remote_path"])[0]})
-                break
+        latest_by_path = {
+            f["path"]: f["sha256"] for g in (*remote[repo]["variants"], *remote[repo]["companions"]) for f in g["files"]
+        }
+        records = [r for f in item["files"] if (r := db.one("SELECT remote_path, sha256 FROM files WHERE path = ?", (f["path"],)))]
+        if any(r["sha256"] and latest_by_path.get(r["remote_path"], r["sha256"]) != r["sha256"] for r in records):
+            # Keep the table this model was downloaded with instead of switching to the default one.
+            tables = {c["key"] for c in remote[repo]["companions"] if c["kind"] == "table"}
+            used = [r["remote_path"] for r in records if r["remote_path"] in tables]
+            defaults = [k for k in remote[repo]["default_companions"] if not used or k not in tables]
+            out.append(
+                {"key": item["key"], "repo": repo, "remote_key": quants.shard_info(records[0]["remote_path"])[0],
+                 "companions": defaults + used}
+            )
     return out
 
 
 def storage() -> dict:
     disk = shutil.disk_usage(config.MODELS_DIR)
+    # Quants that share a table hold hard links to one file, which takes its space only once.
+    sizes = {f["inode"] if f["links"] > 1 else f["path"]: f["size"] for files in _scan().values() for f in files}
     return {
         "total": disk.total,
         "free": disk.free,
-        "models": sum(f["size"] for files in _scan().values() for f in files),
+        "models": sum(sizes.values()),
         "path": str(config.MODELS_DIR),
         "writable": os.access(config.MODELS_DIR, os.W_OK),
     }

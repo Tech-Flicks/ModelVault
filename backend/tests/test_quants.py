@@ -79,3 +79,29 @@ def test_safe_path(path, ok):
 
 def test_runs():
     assert runs([0, 1, 2, 5, 6, 9]) == [(0, 2), (5, 6), (9, 9)]
+
+
+def test_table_shared_by_every_quant_is_not_a_quant():
+    variants, companions = quants.group(files(
+        "M-IQ3_S-00001-of-00002.gguf", "M-Q4_K_S-00001-of-00002.gguf", "M-Q2_K-00001-of-00003.gguf",
+        "ngram/M-ngram-BF16.gguf", "ngram/M-ngram-Q8_0.gguf", "mmproj-M-BF16.gguf",
+    ))
+    companions[1]["size"] = 20
+    assert [v["quant"] for v in variants] == ["IQ3_S", "Q2_K", "Q4_K_S"]
+    assert [c["kind"] for c in companions] == ["table", "table", "vision"]
+    assert not any(v["complete"] for v in variants)  # on disk, a missing part is a missing part
+    assert quants.pair_tables(variants, companions) == companions[1]["key"]
+    parts = {v["quant"]: (v["complete"], v.get("table_part")) for v in variants}
+    assert parts["IQ3_S"] == (True, "M-IQ3_S-00002-of-00002.gguf")
+    assert parts["Q2_K"] == (False, None)  # two parts are missing, a table cannot be both
+
+
+def test_only_a_table_completes_a_quant():
+    variants, companions = quants.group(files("M-Q4_0-00001-of-00002.gguf", "Q8_0/M-Q8_0.gguf"))
+    assert quants.pair_tables(variants, companions) is None
+    assert {v["quant"]: v["complete"] for v in variants} == {"Q4_0": False, "Q8_0": True}
+
+
+@pytest.mark.parametrize("path, kind", [("ngram/x.gguf", "table"), ("M-ngram-Q8_0.gguf", "table"), ("ngram-lm-7B-Q4_0.gguf", None)])
+def test_table_names(path, kind):
+    assert quants.companion_kind(path) == kind

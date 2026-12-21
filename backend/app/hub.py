@@ -171,12 +171,13 @@ def model(repo: str, revision: str = "main") -> dict:
             if safe_path(s["rfilename"])
         ]
         variants, companions = quants.group(files)
+        table = quants.pair_tables(variants, companions)
         out.update(
             sha=data.get("sha"),
             tags=[t for t in data.get("tags") or [] if ":" not in t][:20],
             variants=variants,
             companions=companions,
-            default_companions=quants.default_companions(companions),
+            default_companions=quants.default_companions(companions) + ([table] if table else []),
             url=f"{config.HF_ENDPOINT}/{repo}",
         )
         return out

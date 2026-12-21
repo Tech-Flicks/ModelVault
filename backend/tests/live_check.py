@@ -64,6 +64,11 @@ def main() -> None:
     check("organization logo", hub.logo("Qwen"))
     check("user logo", hub.logo("bartowski"))
 
+    m = hub.model("ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF")
+    check("quants that share a table are complete", m["variants"] and all(v["complete"] and v["table_part"] for v in m["variants"]),
+          [v["quant"] for v in m["variants"]])
+    check("the table is chosen by default", any(k.startswith("ngram/") for k in m["default_companions"]), m["default_companions"])
+
     manager.start()
     (split,) = manager.add(REPO, "main", [SPLIT], None, "check")
     done = finish(split)
