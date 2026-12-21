@@ -63,11 +63,24 @@ export function Downloads() {
   )
 }
 
+function checkProgress(j: Job) {
+  const index = j.files.findIndex((f) => f.path === j.file)
+  const checked = j.checked_bytes ?? 0
+  if (index < 0) return 'Comparing with the checksum from Hugging Face'
+  const { size } = j.files[index]
+  const which = j.files.length > 1 ? `File ${index + 1} of ${j.files.length}` : ''
+  const progress =
+    checked < size
+      ? `${bytes(checked)} of ${bytes(size)} compared with the checksum from Hugging Face`
+      : 'Waiting for the disk to finish saving'
+  return [which, progress].filter(Boolean).join(' · ')
+}
+
 function Row({ job: j, act }: { job: Job; act: (path: string, method?: string) => void }) {
   const checking = j.status === 'verifying'
   const left = j.speed > 0 ? duration((j.total_bytes - j.done_bytes) / j.speed) : ''
   const details = checking
-    ? 'Comparing with the checksum from Hugging Face'
+    ? checkProgress(j)
     : [
         `${bytes(j.done_bytes)} of ${bytes(j.total_bytes)}`,
         j.status === 'downloading' && j.speed > 0 && `${bytes(j.speed)}/s`,
