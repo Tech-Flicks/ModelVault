@@ -4,6 +4,7 @@ A model store for your NAS. Browse Hugging Face, pick a quant, and the GGUF file
 
 - **Store**: search and filter GGUF models with logos, descriptions, downloads, likes and licenses, straight from Hugging Face.
 - **Paste anything**: a Hugging Face page, a file link, or an `ollama run hf.co/…` line opens the model with that quant selected.
+- **Intelligence scores** (optional): with a free Artificial Analysis key, models show their score and rank, and the store can sort by it.
 - **Quant picker**: enter your GPU and RAM once and see which quants fit, with a recommended one selected.
 - **Complete models**: every part of a split model, including a table that several quants share, plus the image projector a vision model needs.
 - **Fast, careful downloads**: Hugging Face's Xet protocol with a parallel HTTPS fallback. Pause, resume, survive restarts, limit the speed. Each file is checked against its published SHA-256 before it appears in your folder.
@@ -67,10 +68,17 @@ Then use `models:/models` in the service. Keep `DATA_PATH` on a local disk, beca
 | `PORT` | `8080` | |
 | `PUID`, `PGID`, `UMASK` | `1000`, `1000`, `002` | Owner and permissions of new files |
 | `HF_TOKEN` | | Hugging Face token. Can be set in the app instead |
+| `AA_API_KEY` | | Artificial Analysis key for scores. Can be set in the app instead |
 | `PUBLIC_URL` | | Address to use in share links. Default is the address you have open |
 | `ADMIN_USERNAME`, `ADMIN_PASSWORD` | | Create the first admin without the setup page |
 
 A token is optional. It raises rate limits and gives access to gated models whose terms you accepted. It is stored in `DATA_PATH` and never sent to the browser.
+
+### Intelligence scores
+
+Create a free key at [Artificial Analysis](https://artificialanalysis.ai/data-api) and save it under **Settings > Intelligence scores**. ModelVault then fetches their list once a day. Without a key, nothing is requested and the store looks the same as before.
+
+Scores belong to the original model, not to a particular quant. Their list has no Hugging Face names, so ModelVault matches maker and model name exactly and shows nothing when it is not sure. Fine-tunes and modified versions get no score. The free plan is for internal use with credit, so scores are only shown to signed-in people and never on share pages.
 
 If you have memory to spare, add `HF_XET_HIGH_PERFORMANCE: "1"` to the service's environment to let Xet use more of the connection.
 

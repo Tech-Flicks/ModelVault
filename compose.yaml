@@ -15,6 +15,7 @@ services:
       UMASK: ${UMASK:-002}
       # All optional, see README.md
       HF_TOKEN: ${HF_TOKEN:-}
+      AA_API_KEY: ${AA_API_KEY:-}
       PUBLIC_URL: ${PUBLIC_URL:-}
       ADMIN_USERNAME: ${ADMIN_USERNAME:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}

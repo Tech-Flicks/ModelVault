@@ -18,6 +18,9 @@ export function params(n: number | null | undefined): string | null {
 export const context = (n: number | null | undefined) =>
   !n ? null : n >= 1048576 ? `${+(n / 1048576).toFixed(1)}M` : n >= 1024 ? `${Math.round(n / 1024)}K` : `${n}`
 
+/** Index scores are shown the way Artificial Analysis shows them, as whole numbers. */
+export const score = (n: number) => Math.round(n).toString()
+
 const relative = new Intl.RelativeTimeFormat('en', { numeric: 'auto' })
 /** Takes an ISO string or Unix seconds. */
 export function ago(when: string | number): string {

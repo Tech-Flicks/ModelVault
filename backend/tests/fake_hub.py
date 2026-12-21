@@ -43,6 +43,7 @@ class FakeHub:
         self.delay.set()
         self.requests: list[tuple[str, str, dict]] = []
         self.corrupt = False
+        self.aa_models: list[dict] = []  # also stands in for artificialanalysis.ai, two models a page
         hub = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -85,6 +86,14 @@ class FakeHub:
                     if len(found) > 1 and "limit" in query and not q:
                         return self.json(found[:1], link=f'<{hub.url}/api/models?cursor=two>; rel="next"')
                     return self.json(found)
+                if path == "/aa/language/models/free":
+                    if self.headers.get("x-api-key") != "aa_good":
+                        return self.reply(401)
+                    page = int(query["page"][0])
+                    return self.json({
+                        "tier": "free", "intelligence_index_version": 5.1, "data": hub.aa_models[page * 2 - 2 : page * 2],
+                        "pagination": {"page": page, "page_size": 2, "has_more": page * 2 < len(hub.aa_models)},
+                    })
                 if path == "/api/whoami-v2":
                     ok = self.headers.get("authorization") == "Bearer hf_good"
                     return self.json({"name": "tester"}) if ok else self.reply(401)

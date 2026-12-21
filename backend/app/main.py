@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from starlette.datastructures import MutableHeaders
 
-from . import auth, config, db, hub, library, shares
+from . import auth, config, db, hub, library, scores, shares
 from .auth import admin_user, current_user
 from .downloader import manager
 
@@ -32,6 +32,7 @@ async def lifespan(_: FastAPI):
     except OSError as e:
         logging.error("The models folder %s is not writable: %s. Check PUID and PGID.", config.MODELS_DIR, e)
     manager.start()
+    scores.refresh_if_old()
     yield
     manager.shutdown()
 
@@ -186,7 +187,10 @@ def search(
     cursor: str = Query("", max_length=2000),
     _: dict = Depends(current_user),
 ):
-    return hub.search(q.strip(), sort, author, task, size, cursor)
+    if sort == "score":
+        return scores.search(q.strip(), author, task, size, cursor)
+    found = hub.search(q.strip(), sort, author, task, size, cursor)
+    return {**found, "models": scores.annotate(found["models"])}
 
 
 @app.get("/api/hub/resolve")
@@ -196,7 +200,7 @@ def resolve(text: str = Query(max_length=2000), _: dict = Depends(current_user))
 
 @app.get("/api/hub/models/{owner}/{name}")
 def model(owner: str, name: str, revision: str = Query("main", max_length=200), _: dict = Depends(current_user)):
-    return hub.model(f"{owner}/{name}", revision)
+    return scores.annotate([hub.model(f"{owner}/{name}", revision)])[0]
 
 
 @app.get("/api/hub/models/{owner}/{name}/readme")
@@ -206,7 +210,12 @@ def readme(owner: str, name: str, _: dict = Depends(current_user)):
 
 @app.get("/api/hub/models/{owner}/{name}/quantizations")
 def quantizations(owner: str, name: str, _: dict = Depends(current_user)):
-    return hub.quantizations_of(f"{owner}/{name}")
+    return scores.annotate(hub.quantizations_of(f"{owner}/{name}"))
+
+
+@app.get("/api/scores")
+def score_status(_: dict = Depends(current_user)):
+    return scores.status()
 
 
 def _logo_response(owner: str | None) -> Response:
@@ -356,6 +365,7 @@ def share_file(token: str, path: str, request: Request):
 
 class SettingsIn(BaseModel):
     hf_token: str | None = Field(None, max_length=500)  # None: leave as it is, "": forget it
+    aa_api_key: str | None = Field(None, max_length=500)  # same
     engine: Literal["auto", "http"] | None = None
     max_active: int | None = Field(None, ge=1, le=8)
     connections: int | None = Field(None, ge=1, le=32)
@@ -366,9 +376,12 @@ class SettingsIn(BaseModel):
 def get_settings(_: dict = Depends(admin_user)):
     out = db.get_settings()
     saved = out.pop("hf_token")
-    # The token itself never leaves the server.
+    saved_key = out.pop("aa_api_key")
+    # The token and the key never leave the server.
     out["hf_token_source"] = "settings" if saved else "environment" if config.HF_TOKEN else None
     out["hf_token_hint"] = f"…{(saved or config.HF_TOKEN)[-4:]}" if saved or config.HF_TOKEN else None
+    out["aa_api_key_source"] = "settings" if saved_key else "environment" if config.AA_API_KEY else None
+    out["aa_api_key_hint"] = f"…{(saved_key or config.AA_API_KEY)[-4:]}" if saved_key or config.AA_API_KEY else None
     return out
 
 
@@ -379,10 +392,15 @@ def put_settings(body: SettingsIn, _: dict = Depends(admin_user)):
     if token := values.get("hf_token", "").strip():
         account = hub.whoami(token)
         values["hf_token"] = token
+    if key := values.get("aa_api_key", "").strip():
+        scores.refresh(key)  # also proves that the key works
+        values["aa_api_key"] = key
     for key, value in values.items():
         db.set_setting(key, value)
     if "hf_token" in values:
         hub.clear_cache()  # gated and private repositories may have become visible
+    if values.get("aa_api_key") == "":
+        scores.forget()
     manager.wake.set()
     return {"ok": True, "account": account}
 

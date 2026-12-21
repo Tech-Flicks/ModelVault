@@ -85,6 +85,12 @@ def base_model(tags: list[str]) -> str | None:
     return found
 
 
+def quantized_from(tags: list[str]) -> str | None:
+    """Like base_model, but only when the weights are the original's and not a fine-tune of them."""
+    names = (t.removeprefix("base_model:quantized:") for t in tags if t.startswith("base_model:quantized:"))
+    return next((n for n in names if REPO.match(n)), None)
+
+
 def _tag(tags: list[str], prefix: str) -> str | None:
     return next((t[len(prefix):] for t in tags if t.startswith(prefix)), None)
 
@@ -99,6 +105,7 @@ def _summary(m: dict) -> dict:
         "owner": repo.split("/")[0],
         "name": repo.split("/")[-1],
         "base_model": base,
+        "quantized_from": quantized_from(tags),
         # A quantizer's avatar says little about the model, so show whoever made the original.
         "logo_org": (base or repo).split("/")[0],
         "downloads": m.get("downloads"),
@@ -138,6 +145,14 @@ def search(q: str = "", sort: str = "trending", author: str = "", task: str = ""
         }
 
     return _cached(f"search:{params}", 60, load)
+
+
+def find(q: str, author: str, task: str, size: str, limit: int, ttl: float = 300) -> list[dict]:
+    """The most downloaded GGUF repositories for a search, without paging."""
+    params = [("filter", "gguf"), ("sort", "downloads"), ("limit", str(limit))]
+    params += [(k, v) for k, v in (("search", q), ("author", author), ("pipeline_tag", task), ("num_parameters", size)) if v]
+    params += [("expand", f) for f in LIST_FIELDS]
+    return _cached(f"find:{params}", ttl, lambda: [_summary(m) for m in get("/api/models", params).json()])
 
 
 def quantizations_of(repo: str) -> list[dict]:
