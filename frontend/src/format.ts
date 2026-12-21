@@ -1,0 +1,41 @@
+export function bytes(n: number): string {
+  if (n >= 1e12) return `${(n / 1e12).toFixed(2)} TB`
+  if (n >= 1e9) return `${(n / 1e9).toFixed(n >= 1e11 ? 0 : 1)} GB`
+  if (n >= 1e6) return `${(n / 1e6).toFixed(0)} MB`
+  return `${Math.max(0, n / 1e3).toFixed(0)} KB`
+}
+
+const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 })
+export const count = (n: number | null | undefined) => (n == null ? '–' : compact.format(n))
+
+export function params(n: number | null | undefined): string | null {
+  if (!n) return null
+  if (n >= 1e12) return `${(n / 1e12).toFixed(1)}T`
+  if (n >= 1e9) return `${n >= 1e10 ? Math.round(n / 1e9) : (n / 1e9).toFixed(1).replace('.0', '')}B`
+  return `${Math.round(n / 1e6)}M`
+}
+
+export const context = (n: number | null | undefined) =>
+  !n ? null : n >= 1048576 ? `${+(n / 1048576).toFixed(1)}M` : n >= 1024 ? `${Math.round(n / 1024)}K` : `${n}`
+
+const relative = new Intl.RelativeTimeFormat('en', { numeric: 'auto' })
+/** Takes an ISO string or Unix seconds. */
+export function ago(when: string | number): string {
+  const s = (typeof when === 'number' ? when * 1000 : Date.parse(when)) / 1000 - Date.now() / 1000
+  const a = Math.abs(s)
+  if (a < 60) return 'just now'
+  if (a < 3600) return relative.format(Math.round(s / 60), 'minute')
+  if (a < 86400) return relative.format(Math.round(s / 3600), 'hour')
+  if (a < 86400 * 30) return relative.format(Math.round(s / 86400), 'day')
+  if (a < 86400 * 365) return relative.format(Math.round(s / 86400 / 30), 'month')
+  return relative.format(Math.round(s / 86400 / 365), 'year')
+}
+
+export function duration(s: number): string {
+  if (!isFinite(s)) return ''
+  if (s < 60) return `${Math.ceil(s)}s`
+  if (s < 3600) return `${Math.round(s / 60)} min`
+  return `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`
+}
+
+export const task = (t: string) => t.replaceAll('-', ' ').replace(/^./, (c) => c.toUpperCase())

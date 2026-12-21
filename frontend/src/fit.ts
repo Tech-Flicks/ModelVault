@@ -1,0 +1,48 @@
+import type { User, Variant } from './api'
+
+export type Fit = 'gpu' | 'split' | 'none' | 'unknown'
+const GB = 1e9
+
+/** A rough need: the weights, 8% for buffers, and 0.8 GB for a modest context window. */
+export const memoryNeeded = (size: number) => size * 1.08 + 0.8 * GB
+
+export function fit(size: number, prefs: User['prefs']): Fit {
+  const vram = (prefs.vram_gb ?? 0) * GB
+  const ram = (prefs.ram_gb ?? 0) * GB
+  if (!vram && !ram) return 'unknown'
+  const need = memoryNeeded(size)
+  if (vram && need <= vram) return 'gpu'
+  // Leave some system memory for everything else that is running.
+  return need <= vram + ram * 0.8 ? 'split' : 'none'
+}
+
+export function fitLabel(f: Fit, prefs: User['prefs']): string {
+  if (f === 'gpu') return 'Fits your GPU'
+  if (f === 'split') return prefs.vram_gb ? 'GPU + RAM, slower' : 'Runs from RAM'
+  return f === 'none' ? 'Too big' : ''
+}
+
+/** The best quality that runs well, or a sensible middle when we know nothing about the machine. */
+export function recommend(variants: Variant[], prefs: User['prefs'], extra = 0): Variant | undefined {
+  const usable = variants.filter((v) => v.complete && (v.bits ?? 0) <= 8)
+  const fits = (v: Variant) => fit(v.size + extra, prefs)
+  const middle = ['Q4_K_M', 'UD-Q4_K_M', 'UD-Q4_K_XL', 'Q4_K_S', 'Q4_0']
+    .map((q) => usable.find((v) => v.quant === q))
+    .find(Boolean)
+  if (fit(1, prefs) === 'unknown') return middle ?? usable[Math.floor(usable.length / 2)] ?? variants.find((v) => v.complete)
+  const onGpu = usable.filter((v) => fits(v) === 'gpu').at(-1)
+  if (onGpu) return onGpu
+  // Sharing with system memory is slow, so go no bigger than a good 4-bit quant.
+  if (middle && fits(middle) !== 'none') return middle
+  return usable.filter((v) => fits(v) !== 'none').at(-1)
+}
+
+export function quality(bits: number | null): string {
+  if (!bits) return ''
+  if (bits <= 2) return 'Smallest, clear quality loss'
+  if (bits === 3) return 'Small, some quality loss'
+  if (bits === 4) return 'Good balance'
+  if (bits <= 6) return 'Close to the original'
+  if (bits === 8) return 'Nearly identical'
+  return 'Full precision'
+}

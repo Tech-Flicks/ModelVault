@@ -1,0 +1,24 @@
+services:
+  modelvault:
+    build: .
+    image: modelvault
+    container_name: modelvault
+    restart: unless-stopped
+    stop_grace_period: 20s
+    ports:
+      - "${PORT:-8080}:8080"
+    environment:
+      # The NAS user that should own the downloaded files. Run `id` on the NAS to find it.
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      UMASK: ${UMASK:-002}
+      # All optional, see README.md
+      HF_TOKEN: ${HF_TOKEN:-}
+      PUBLIC_URL: ${PUBLIC_URL:-}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+    volumes:
+      # Left side: the folder on your NAS where models should appear.
+      - ${MODELS_PATH:-./models}:/models
+      # Accounts, settings and the queue. Keep this on a local disk, not on a network share.
+      - ${DATA_PATH:-./data}:/data

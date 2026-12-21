@@ -1,0 +1,349 @@
+import hashlib
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import config, db, downloader, hub, main
+
+REPO = "Acme/Tiny-GGUF"
+
+
+def add(client, *variants, repo=REPO, **extra):
+    r = client.post("/api/downloads", json={"repo": repo, "variants": list(variants), **extra})
+    assert r.status_code == 200, r.text
+    return r.json()["ids"]
+
+
+def on_disk():
+    return sorted(str(p.relative_to(config.MODELS_DIR)) for p in config.MODELS_DIR.rglob("*") if p.is_file())
+
+
+# Accounts
+
+
+def test_everything_needs_a_login(client):
+    anon = TestClient(main.app, headers={"X-ModelVault": "1"})
+    for route in main.app.routes:
+        for method in getattr(route, "methods", ()):
+            path = route.path
+            if not path.startswith("/api/") or path.startswith(("/api/auth/", "/api/public/", "/api/health", "/api/{rest")):
+                continue
+            url = path.format(owner="a", name="b", job_id=1, action="pause", share_id=1, user_id=1)
+            assert anon.request(method, url, json={}).status_code == 401, (method, path)
+
+
+def test_setup_only_works_once(client):
+    assert client.post("/api/auth/setup", json={"username": "x", "password": "longenough"}).status_code == 409
+
+
+def test_login_and_rate_limit(client):
+    anon = TestClient(main.app, headers={"X-ModelVault": "1"})
+    good = {"username": "HARI", "password": "correct horse"}
+    assert anon.post("/api/auth/login", json=good).status_code == 200
+    assert anon.get("/api/auth/state").json()["user"]["username"] == "hari"
+    anon.post("/api/auth/logout")
+    assert anon.get("/api/library").status_code == 401
+    for _ in range(8):
+        assert anon.post("/api/auth/login", json={**good, "password": "nope"}).status_code == 401
+    assert anon.post("/api/auth/login", json=good).status_code == 429
+
+
+def test_changes_need_the_custom_header(client):
+    r = client.post("/api/auth/logout", headers={"X-ModelVault": ""})
+    assert r.status_code == 200  # present but empty still proves a same-origin script sent it
+    bare = TestClient(main.app)
+    assert bare.post("/api/auth/login", json={"username": "hari", "password": "correct horse"}).status_code == 403
+
+
+def test_member_cannot_administer(client):
+    client.post("/api/users", json={"username": "guest", "password": "longenough"})
+    guest = TestClient(main.app, headers={"X-ModelVault": "1"})
+    guest.post("/api/auth/login", json={"username": "guest", "password": "longenough"})
+    assert guest.get("/api/library").status_code == 200
+    assert guest.get("/api/settings").status_code == 403
+    assert guest.get("/api/users").status_code == 403
+    assert guest.post("/api/library/delete", json={"key": "x"}).status_code == 403
+
+
+def test_password_change_signs_out_other_devices(client):
+    other = TestClient(main.app, headers={"X-ModelVault": "1"})
+    other.post("/api/auth/login", json={"username": "hari", "password": "correct horse"})
+    assert client.post("/api/auth/password", json={"current": "wrong", "new": "another one"}).status_code == 403
+    assert client.post("/api/auth/password", json={"current": "correct horse", "new": "another one"}).status_code == 200
+    assert client.get("/api/library").status_code == 200
+    assert other.get("/api/library").status_code == 401
+
+
+# Hugging Face
+
+
+def test_search_and_paging(client):
+    first = client.get("/api/hub/search").json()
+    assert first["models"][0]["id"] == REPO and first["cursor"] == "two"
+    assert first["models"][0]["logo_org"] == "Base"
+    second = client.get("/api/hub/search", params={"cursor": "two"}).json()
+    assert second["models"][0]["id"] == "Other/Thing-GGUF" and second["cursor"] is None
+
+
+def test_model_details(client):
+    m = client.get(f"/api/hub/models/{REPO}").json()
+    assert [v["quant"] for v in m["variants"]] == ["Q4_K_M", "Q8_0", "BF16"]
+    assert m["default_companions"] == ["mmproj-F16.gguf"]
+    assert m["license"] == "mit" and m["base_model"] == "Base/Tiny"
+    assert client.get(f"/api/hub/models/{REPO}/readme").json()["markdown"].strip() == "# Hello"
+    assert client.get("/api/hub/models/No/Such").status_code == 404
+
+
+def test_quantizations_of_base_model(client):
+    assert [m["id"] for m in client.get("/api/hub/models/Base/Tiny/quantizations").json()] == [REPO]
+
+
+def test_logo(client, fake):
+    r = client.get("/api/hub/logo/Base")
+    assert r.headers["content-type"] == "image/png" and "sandbox" in r.headers["content-security-policy"]
+    before = len(fake.requests)
+    assert client.get("/api/hub/logo/Base").status_code == 200
+    assert len(fake.requests) == before  # second time from disk
+    assert client.get("/api/hub/logo/Nobody").status_code == 404
+
+
+def test_token_is_checked_and_never_returned(client):
+    assert client.put("/api/settings", json={"hf_token": "hf_bad"}).status_code == 422
+    assert client.put("/api/settings", json={"hf_token": "hf_good"}).json()["account"] == "tester"
+    r = client.get("/api/settings")
+    assert r.json()["hf_token_source"] == "settings" and "hf_good" not in r.text
+
+
+# Downloads
+
+
+def test_download_brings_every_shard_and_the_projector(client, wait, fake):
+    (job,) = add(client, "BF16/Tiny-BF16.gguf")
+    done = wait(job, "completed", "failed")
+    assert done["status"] == "completed", done["error"]
+    assert on_disk() == [
+        f"{REPO}/BF16/Tiny-BF16-00001-of-00002.gguf", f"{REPO}/BF16/Tiny-BF16-00002-of-00002.gguf", f"{REPO}/mmproj-F16.gguf",
+    ]
+    for name, data in fake.repos[REPO].items():
+        path = config.MODELS_DIR / REPO / name
+        if path.exists():
+            assert path.read_bytes() == data
+            assert path.stat().st_mode & 0o444 == 0o444
+    (item,) = client.get("/api/library").json()
+    assert item["complete"] and item["quant"] == "BF16" and item["companions"][0]["kind"] == "vision"
+    assert item["info"]["context_length"] == 4096 and item["info"]["params"] == 2_000_000
+
+
+def test_shared_projector_is_fetched_once(client, wait, fake):
+    for job in add(client, "Tiny-Q4_K_M.gguf", "Tiny-Q8_0.gguf"):
+        assert wait(job, "completed", "failed")["status"] == "completed"
+    heads = [p for m, p, _ in fake.requests if m == "HEAD" and p.endswith("mmproj-F16.gguf")]
+    assert len(heads) == 1
+
+
+def test_token_stays_with_hugging_face(client, wait, fake):
+    fake.extra["Other/Thing-GGUF"] = {"gated": "auto"}
+    (job,) = add(client, "thing-q5_k_m.gguf", repo="Other/Thing-GGUF")
+    failed = wait(job, "failed")
+    assert "terms" in failed["error"]
+    client.put("/api/settings", json={"hf_token": "hf_good"})
+    client.post(f"/api/downloads/{job}/resume")
+    wait(job, "completed")
+    cdn = [h for _, p, h in fake.requests if p.startswith("/cdn/")]
+    assert cdn and not any("authorization" in h for h in cdn)
+
+
+def test_pause_keeps_progress_and_resume_continues(client, wait, fake):
+    fake.fail_after = None
+    db.set_setting("connections", 1)
+    real, seen = downloader.Partial.mark, []
+
+    def mark(self, i):
+        real(self, i)
+        seen.append(i)
+        if len(seen) == 3:
+            fake.delay.clear()  # the network stalls after three chunks
+
+    downloader.Partial.mark = mark
+    try:
+        (job,) = add(client, "Tiny-Q8_0.gguf")
+        while len(seen) < 3:
+            time.sleep(0.01)
+        client.post(f"/api/downloads/{job}/pause")
+        fake.delay.set()
+        while job in downloader.manager.tasks:
+            time.sleep(0.01)
+        paused = wait(job, "paused")
+        assert paused["done_bytes"] >= 3 * downloader.CHUNK
+        assert not any(p.endswith("Q8_0.gguf") for p in on_disk())
+        fake.requests.clear()
+        client.post(f"/api/downloads/{job}/resume")
+        wait(job, "completed")
+    finally:
+        downloader.Partial.mark = real
+    ranges = [h["range"] for _, p, h in fake.requests if p.startswith("/cdn/") and p.endswith("Q8_0.gguf")]
+    assert "bytes=0-65535" not in ranges
+    path = config.MODELS_DIR / REPO / "Tiny-Q8_0.gguf"
+    assert path.read_bytes() == fake.repos[REPO]["Tiny-Q8_0.gguf"]
+
+
+def test_dropped_connections_are_retried(client, wait, fake, monkeypatch):
+    fake.fail_after = 200_000
+    real = downloader.threading.Event.wait
+    monkeypatch.setattr(downloader.threading.Event, "wait", lambda self, t=None: real(self, min(t, 0.05) if t else t))
+    (job,) = add(client, "Tiny-Q8_0.gguf")
+    while fake.fail_after > 0:
+        time.sleep(0.01)
+    fake.fail_after = None
+    assert wait(job, "completed", "failed")["status"] == "completed"
+
+
+def test_corrupt_download_never_reaches_the_library(client, wait, fake):
+    fake.corrupt = True
+    (job,) = add(client, "Tiny-Q4_K_M.gguf")
+    assert "checksum" in wait(job, "failed")["error"]
+    assert client.get("/api/library").json() == []
+    fake.corrupt = False
+    client.post(f"/api/downloads/{job}/resume")
+    wait(job, "completed")
+
+
+def test_cancel_removes_the_partial_file(client, wait, fake):
+    fake.delay.clear()
+    (job,) = add(client, "Tiny-Q8_0.gguf")
+    wait(job, "downloading")
+    client.post(f"/api/downloads/{job}/cancel")
+    fake.delay.set()
+    while job in downloader.manager.tasks:
+        time.sleep(0.01)
+    assert on_disk() == []
+    assert client.delete(f"/api/downloads/{job}").status_code == 200
+
+
+def test_duplicate_and_full_disk_are_refused(client, fake, monkeypatch):
+    fake.delay.clear()
+    add(client, "Tiny-Q8_0.gguf")
+    r = client.post("/api/downloads", json={"repo": REPO, "variants": ["Tiny-Q8_0.gguf"]})
+    assert r.status_code == 409 and "queue" in r.json()["detail"]
+    monkeypatch.setattr(downloader, "RESERVE", 1 << 60)
+    r = client.post("/api/downloads", json={"repo": REPO, "variants": ["Tiny-Q4_K_M.gguf"]})
+    assert r.status_code == 409 and "space" in r.json()["detail"]
+
+
+def test_restart_continues_the_queue(client, wait):
+    downloader.manager.shutdown()
+    (job,) = add(client, "Tiny-Q4_K_M.gguf")
+    db.run("UPDATE jobs SET status = 'downloading' WHERE id = ?", (job,))
+    downloader.manager.start()
+    wait(job, "completed")
+
+
+# Library
+
+
+def test_hand_copied_files_show_up_and_delete_keeps_neighbours(client, wait):
+    for job in add(client, "Tiny-Q4_K_M.gguf", "Tiny-Q8_0.gguf"):
+        wait(job, "completed")
+    loose = config.MODELS_DIR / "mine.gguf"
+    loose.write_bytes(b"not really")
+    items = {i["key"]: i for i in client.get("/api/library").json()}
+    assert items["mine.gguf"]["repo"] is None and "error" in items["mine.gguf"]["info"]
+    client.post("/api/library/delete", json={"key": f"{REPO}/Tiny-Q4_K_M.gguf"})
+    assert on_disk() == [f"{REPO}/Tiny-Q8_0.gguf", f"{REPO}/mmproj-F16.gguf", "mine.gguf"]
+    client.post("/api/library/delete", json={"key": f"{REPO}/Tiny-Q8_0.gguf"})
+    assert on_disk() == ["mine.gguf"] and not (config.MODELS_DIR / "Acme").exists()
+
+
+@pytest.mark.parametrize("key", ["../data/modelvault.db", "/etc/passwd", ".modelvault/partial", ""])
+def test_delete_cannot_leave_the_volume(client, key):
+    assert client.post("/api/library/delete", json={"key": key}).status_code == 404
+    assert (config.DATA_DIR / "modelvault.db").exists()
+
+
+def test_download_to_this_device(client, wait, fake):
+    (job,) = add(client, "Tiny-Q4_K_M.gguf")
+    wait(job, "completed")
+    r = client.get("/api/library/file", params={"path": f"{REPO}/Tiny-Q4_K_M.gguf"})
+    assert r.content == fake.repos[REPO]["Tiny-Q4_K_M.gguf"]
+    assert client.get("/api/library/file", params={"path": "../data/modelvault.db"}).status_code == 404
+
+
+def test_integrity_check(client, wait):
+    (job,) = add(client, "Tiny-Q4_K_M.gguf")
+    wait(job, "completed")
+    key = f"{REPO}/Tiny-Q4_K_M.gguf"
+
+    def check():
+        client.post("/api/library/check", json={"key": key})
+        while (state := client.get("/api/library").json()[0]["check"])["status"] == "running":
+            time.sleep(0.01)
+        return state
+
+    assert check()["status"] == "ok"
+    with open(config.MODELS_DIR / key, "r+b") as f:
+        f.seek(5000)
+        f.write(b"rot")
+    assert check()["bad"] == [key]
+
+
+def test_update_available(client, wait, fake):
+    (job,) = add(client, "Tiny-Q4_K_M.gguf")
+    wait(job, "completed")
+    assert client.get("/api/library/updates").json() == []
+    fresh = fake.repos[REPO]["Tiny-Q4_K_M.gguf"][:-3] + b"new"
+    fake.repos[REPO]["Tiny-Q4_K_M.gguf"] = fresh
+    hub.clear_cache()
+    (update,) = client.get("/api/library/updates").json()
+    (job,) = add(client, update["remote_key"])
+    wait(job, "completed")
+    assert (config.MODELS_DIR / REPO / "Tiny-Q4_K_M.gguf").read_bytes() == fresh
+    assert client.get("/api/library/updates").json() == []
+
+
+# Shares
+
+
+@pytest.fixture
+def model(client, wait):
+    (job,) = add(client, "Tiny-Q4_K_M.gguf")
+    wait(job, "completed")
+    return f"{REPO}/Tiny-Q4_K_M.gguf"
+
+
+def test_share_link(client, model, fake):
+    s = client.post("/api/shares", json={"key": model}).json()
+    anon = TestClient(main.app)
+    page = anon.get(f"/api/public/shares/{s['token']}").json()
+    assert [f["name"] for f in page["files"]] == ["Tiny-Q4_K_M.gguf", "mmproj-F16.gguf"]
+    assert anon.get(f"/api/public/shares/{s['token']}/logo").status_code == 200
+    url, data = f"/s/{s['token']}/{model}", fake.repos[REPO]["Tiny-Q4_K_M.gguf"]
+    r = anon.get(url)
+    assert hashlib.sha256(r.content).digest() == hashlib.sha256(data).digest()
+    assert 'filename="Tiny-Q4_K_M.gguf"' in r.headers["content-disposition"]
+    r = anon.get(url, headers={"Range": "bytes=1000-1999"})
+    assert r.status_code == 206 and r.content == data[1000:2000]
+    assert client.get("/api/shares").json()[0]["downloads"] == 1
+    assert anon.get(f"/s/{s['token']}/{REPO}/Tiny-Q8_0.gguf").status_code == 404
+    assert anon.get(f"/s/{s['token']}/..%2f..%2fdata%2fmodelvault.db").status_code == 404
+    client.delete(f"/api/shares/{s['id']}")
+    assert anon.get(url).status_code == 404
+
+
+def test_share_password(client, model):
+    s = client.post("/api/shares", json={"key": model, "password": "sesame"}).json()
+    anon = TestClient(main.app, headers={"X-ModelVault": "1"})
+    base, url = f"/api/public/shares/{s['token']}", f"/s/{s['token']}/{model}"
+    assert "files" not in anon.get(base).json()
+    assert anon.get(url).status_code == 401
+    assert anon.get(url, auth=("", "wrong")).status_code == 401
+    assert anon.get(url, auth=("", "sesame")).status_code == 200
+    assert anon.post(f"{base}/unlock", json={"password": "wrong"}).status_code == 403
+    assert anon.post(f"{base}/unlock", json={"password": "sesame"}).status_code == 200
+    assert anon.get(url).status_code == 200
+
+
+def test_share_expires(client, model):
+    s = client.post("/api/shares", json={"key": model, "days": 1}).json()
+    db.run("UPDATE shares SET expires_at = ?", (time.time() - 1,))
+    assert TestClient(main.app).get(f"/api/public/shares/{s['token']}").status_code == 404

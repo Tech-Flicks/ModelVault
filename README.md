@@ -1,3 +1,77 @@
 # ModelVault
 
-Self-hosted model store: browse Hugging Face, pick a quant, and keep GGUF models on your NAS.
+A model store for your NAS. Browse Hugging Face, pick a quant, and the GGUF files land in a normal folder that every computer on your network can read.
+
+- **Store**: search and filter GGUF models with logos, descriptions, downloads, likes and licenses, straight from Hugging Face.
+- **Paste anything**: a Hugging Face page, a file link, or an `ollama run hf.co/…` line opens the model with that quant selected.
+- **Quant picker**: enter your GPU and RAM once and see which quants fit, with a recommended one selected.
+- **Complete models**: every part of a split model, plus the image projector a vision model needs.
+- **Fast, careful downloads**: Hugging Face's Xet protocol with a parallel HTTPS fallback. Pause, resume, survive restarts, limit the speed. Each file is checked against its published SHA-256 before it appears in your folder.
+- **Share links**: send someone a download link with an optional password and expiry date. They need no account.
+- **Library**: also shows models you copied in yourself. Check files for damage, find models that were updated, and copy the command to run them in llama.cpp, Ollama or LM Studio.
+- **Accounts**: admins and members.
+
+## Start
+
+```sh
+git clone https://github.com/Tech-Flicks/ModelVault && cd ModelVault
+cp .env.example .env      # set MODELS_PATH, PUID and PGID
+docker compose up -d --build
+```
+
+Open `http://<nas>:8080` and create the admin account. Do this right away: until then, anyone who can reach the page can create it. You can also set `ADMIN_USERNAME` and `ADMIN_PASSWORD` before the first start.
+
+## Where the files go
+
+```
+MODELS_PATH/
+  unsloth/Qwen3.8-27B-GGUF/
+    Qwen3.8-27B-UD-Q4_K_M.gguf
+    mmproj-F16.gguf
+```
+
+Real files, no links or caches, so SMB, NFS and other containers can use them directly. LM Studio expects this same layout. Unfinished downloads stay in the hidden `.modelvault` folder on the same volume.
+
+**On the NAS itself:** set `MODELS_PATH` to the shared folder, for example `/volume1/models` on Synology. Set `PUID` and `PGID` to the user that owns it (run `id` over SSH). New files are group writable (`UMASK=002`).
+
+**On another machine:** mount the NAS share on the Docker host and point `MODELS_PATH` at the mount, or let Docker mount it:
+
+```yaml
+volumes:
+  models:
+    driver_opts:
+      type: nfs
+      o: addr=192.168.1.10,rw,nfsvers=4
+      device: ":/volume1/models"
+```
+
+Then use `models:/models` in the service. Keep `DATA_PATH` on a local disk, because SQLite is not reliable on network shares.
+
+## Settings
+
+| Variable | Default | |
+| --- | --- | --- |
+| `MODELS_PATH` | `./models` | Folder for the models |
+| `DATA_PATH` | `./data` | Accounts, settings and the queue |
+| `PORT` | `8080` | |
+| `PUID`, `PGID`, `UMASK` | `1000`, `1000`, `002` | Owner and permissions of new files |
+| `HF_TOKEN` | | Hugging Face token. Can be set in the app instead |
+| `PUBLIC_URL` | | Address to use in share links. Default is the address you have open |
+| `ADMIN_USERNAME`, `ADMIN_PASSWORD` | | Create the first admin without the setup page |
+
+A token is optional. It raises rate limits and gives access to gated models whose terms you accepted. It is stored in `DATA_PATH` and never sent to the browser.
+
+If you have memory to spare, add `HF_XET_HIGH_PERFORMANCE: "1"` to the service's environment to let Xet use more of the connection.
+
+## Sharing outside your network
+
+Put ModelVault behind a reverse proxy with HTTPS and set `PUBLIC_URL` to its address. Set `FORWARDED_ALLOW_IPS` to the proxy's IP so logins are marked secure and rate limits see the real visitor. Switch off response buffering in the proxy, since the files are large.
+
+## Development
+
+```sh
+cd backend && pip install -r requirements-dev.txt && pytest       # local stand-in for Hugging Face
+python -m tests.live_check                                        # the real one, downloads about 80 MB
+MODELS_DIR=/tmp/models DATA_DIR=/tmp/data uvicorn app.main:app --port 8080
+cd frontend && npm install && npm run dev
+```
