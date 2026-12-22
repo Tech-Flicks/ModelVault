@@ -31,7 +31,20 @@ To update:
 docker compose pull && docker compose up -d
 ```
 
-**Unraid:** if you add the container by hand, switch the form to **Advanced View** and paste this into **Icon URL**:
+### Unraid
+
+Open the Unraid terminal and paste this. It adds a ready-filled form, and leaves an existing ModelVault form alone:
+
+```sh
+F=/boot/config/plugins/dockerMan/templates-user/my-ModelVault.xml
+[ -e "$F" ] && echo "You already have a ModelVault form" || curl -fsSL -o "$F" https://raw.githubusercontent.com/Tech-Flicks/ModelVault/main/unraid/modelvault.xml
+```
+
+1. Go to **Docker > Add Container** and choose **ModelVault** under **Template**.
+2. Check the port (`8029`) and the models share (`/mnt/user/models`). The tokens and other optional settings are under **Show more settings**.
+3. Click **Apply**, then open the WebUI from the container's icon and create the admin account right away.
+
+If you added the container by hand, you don't need the form. Edit the container and set `PUID` to `99` and `PGID` to `100`, Unraid's own file owner. Models downloaded under another owner keep it, so hand them over once with `chown -R 99:100 /mnt/user/models`. If the icon is missing, switch to **Advanced View** and paste this into **Icon URL**:
 
 ```
 https://raw.githubusercontent.com/Tech-Flicks/ModelVault/main/frontend/public/icon.png
