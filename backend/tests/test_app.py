@@ -4,7 +4,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from app import config, db, downloader, hub, main
+from app import config, db, downloader, hub, library, main
 
 from .fake_hub import gguf
 
@@ -65,7 +65,7 @@ def test_member_cannot_administer(client):
     assert guest.get("/api/library").status_code == 200
     assert guest.get("/api/settings").status_code == 403
     assert guest.get("/api/users").status_code == 403
-    assert guest.post("/api/library/delete", json={"key": "x"}).status_code == 403
+    assert guest.post("/api/library/delete", json={"keys": ["x"]}).status_code == 403
 
 
 def test_password_change_signs_out_other_devices(client):
@@ -310,7 +310,7 @@ def test_shared_table_becomes_the_missing_part(client, wait, fake, split):
     assert client.get("/api/storage").json()["models"] == sum(map(len, split.values())) - len(split["ngram/Split-ngram-Q8_0.gguf"])
     assert client.get("/api/library/updates").json() == []
 
-    client.post("/api/library/delete", json={"key": f"{SPLIT}/Split-IQ3_S.gguf"})
+    client.post("/api/library/delete", json={"keys": [f"{SPLIT}/Split-IQ3_S.gguf"]})
     assert part2("Q4_K_S").read_bytes() == table
     (left,) = client.get("/api/library").json()
     assert left["complete"] and left["frees"] == left["size"]
@@ -375,15 +375,95 @@ def test_hand_copied_files_show_up_and_delete_keeps_neighbours(client, wait):
     loose.write_bytes(b"not really")
     items = {i["key"]: i for i in client.get("/api/library").json()}
     assert items["mine.gguf"]["repo"] is None and "error" in items["mine.gguf"]["info"]
-    client.post("/api/library/delete", json={"key": f"{REPO}/Tiny-Q4_K_M.gguf"})
+    client.post("/api/library/delete", json={"keys": [f"{REPO}/Tiny-Q4_K_M.gguf"]})
     assert on_disk() == [f"{REPO}/Tiny-Q8_0.gguf", f"{REPO}/mmproj-F16.gguf", "mine.gguf"]
-    client.post("/api/library/delete", json={"key": f"{REPO}/Tiny-Q8_0.gguf"})
+    client.post("/api/library/delete", json={"keys": [f"{REPO}/Tiny-Q8_0.gguf"]})
     assert on_disk() == ["mine.gguf"] and not (config.MODELS_DIR / "Acme").exists()
+
+
+def preview(client, *keys):
+    return client.post("/api/library/delete/preview", json={"keys": keys}).json()
+
+
+def remove(client, *keys):
+    return client.post("/api/library/delete", json={"keys": keys})
+
+
+def used():
+    """What the files really take, each inode once."""
+    stats = [p.stat() for p in config.MODELS_DIR.rglob("*.gguf")]
+    return sum({s.st_ino: s.st_size for s in stats}.values())
+
+
+def test_shared_table_is_freed_with_the_last_quant(client, wait, fake, split):
+    for job in add(client, "Split-IQ3_S.gguf", "Split-Q4_K_S.gguf", repo=SPLIT):
+        wait(job, "completed")
+    a, b = f"{SPLIT}/Split-IQ3_S.gguf", f"{SPLIT}/Split-Q4_K_S.gguf"
+    table, before = len(split["ngram/Split-ngram-BF16.gguf"]), used()
+    one = preview(client, a)
+    assert one["frees"] == len(split["Split-IQ3_S-00001-of-00002.gguf"]) and one["stays"] == table
+    assert preview(client, a, b) == {"frees": before, "stays": 0, "links": 0}  # the projector goes too
+    # A name somewhere the library does not look keeps the table on the disk.
+    extra = config.MODELS_DIR / ".elsewhere"
+    extra.hardlink_to(part2("IQ3_S"))
+    assert preview(client, a, b) == {"frees": before - table, "stays": table, "links": 0}
+    extra.unlink()
+    assert remove(client, a, b).json() == {"deleted": 2, "freed": before, "failed": []}
+    assert on_disk() == []
+
+
+def test_deleting_several_models_at_once(client, wait):
+    for job in add(client, "Tiny-Q4_K_M.gguf", "Tiny-Q8_0.gguf"):
+        wait(job, "completed")
+    for name in ("mine.gguf", "keep.gguf"):
+        (config.MODELS_DIR / name).write_bytes(gguf(1000))
+    client.post("/api/shares", json={"key": f"{REPO}/Tiny-Q4_K_M.gguf"})
+    keys, before = [f"{REPO}/Tiny-Q4_K_M.gguf", "mine.gguf", "mine.gguf"], used()
+    plan = preview(client, *keys)
+    assert plan["links"] == 1 and len(on_disk()) == 5
+    assert remove(client, *keys).json() == {"deleted": 2, "freed": plan["frees"], "failed": []}
+    assert before - used() == plan["frees"]
+    assert on_disk() == [f"{REPO}/Tiny-Q8_0.gguf", f"{REPO}/mmproj-F16.gguf", "keep.gguf"]
+
+
+def test_one_bad_choice_deletes_nothing(client, wait, fake):
+    (job,) = add(client, "Tiny-Q4_K_M.gguf")
+    wait(job, "completed")
+    (config.MODELS_DIR / "mine.gguf").write_bytes(gguf(1000))
+    before = on_disk()
+    assert remove(client, "mine.gguf", "gone.gguf").status_code == 404
+    assert remove(client).status_code == 422
+    fake.repos[REPO]["Tiny-Q4_K_M.gguf"] = gguf(300_000, seed=99)
+    hub.clear_cache()
+    fake.delay.clear()
+    add(client, "Tiny-Q4_K_M.gguf")  # an update that is on its way
+    r = remove(client, "mine.gguf", f"{REPO}/Tiny-Q4_K_M.gguf")
+    assert r.status_code == 409 and "Tiny-Q4_K_M" in r.json()["detail"]
+    assert [p for p in on_disk() if ".modelvault" not in p] == before
+
+
+def test_a_model_the_nas_refuses_does_not_stop_the_others(client, wait, monkeypatch):
+    for job in add(client, "Tiny-Q4_K_M.gguf", "Tiny-Q8_0.gguf"):
+        wait(job, "completed")
+    (config.MODELS_DIR / "mine.gguf").write_bytes(gguf(1000))
+    real = library._remove
+
+    def refuse(rel):
+        if "Q8_0" in rel:
+            raise PermissionError(13, "Permission denied")
+        real(rel)
+
+    monkeypatch.setattr(library, "_remove", refuse)
+    before = used()
+    r = remove(client, f"{REPO}/Tiny-Q4_K_M.gguf", f"{REPO}/Tiny-Q8_0.gguf", "mine.gguf").json()
+    assert r["deleted"] == 2 and r["freed"] == before - used()
+    assert [f["name"] for f in r["failed"]] == ["Tiny-Q8_0"] and "PUID" in r["failed"][0]["error"]
+    assert on_disk() == [f"{REPO}/Tiny-Q8_0.gguf", f"{REPO}/mmproj-F16.gguf"]  # it still needs the projector
 
 
 @pytest.mark.parametrize("key", ["../data/modelvault.db", "/etc/passwd", ".modelvault/partial", ""])
 def test_delete_cannot_leave_the_volume(client, key):
-    assert client.post("/api/library/delete", json={"key": key}).status_code == 404
+    assert client.post("/api/library/delete", json={"keys": [key]}).status_code == 404
     assert (config.DATA_DIR / "modelvault.db").exists()
 
 

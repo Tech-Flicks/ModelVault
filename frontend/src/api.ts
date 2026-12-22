@@ -177,6 +177,18 @@ export interface LibraryItem {
   info: { architecture?: string; name?: string; context_length?: number; params?: number; error?: string }
   check: { status: 'running' | 'ok' | 'bad' | 'error'; checked: number; total: number; bad: string[]; error?: string } | null
 }
+export interface DeletePlan {
+  frees: number
+  /** On disk under another name too, so deleting these models does not free it. */
+  stays: number
+  /** Share links that would stop working. */
+  links: number
+}
+export interface DeleteResult {
+  deleted: number
+  freed: number
+  failed: { name: string; error: string }[]
+}
 export interface Share {
   id: number
   token: string

@@ -299,6 +299,10 @@ class Key(BaseModel):
     key: str = Field(max_length=2000)
 
 
+class Keys(BaseModel):
+    keys: list[Annotated[str, Field(max_length=2000)]] = Field(min_length=1, max_length=5000)
+
+
 @app.get("/api/library")
 def list_library(_: dict = Depends(current_user)):
     return library.items()
@@ -310,9 +314,13 @@ def storage(_: dict = Depends(current_user)):
 
 
 @app.post("/api/library/delete")
-def delete_model(body: Key, _: dict = Depends(admin_user)):
-    library.delete(body.key)
-    return {"ok": True}
+def delete_models(body: Keys, _: dict = Depends(admin_user)):
+    return library.delete(body.keys)
+
+
+@app.post("/api/library/delete/preview")
+def preview_delete(body: Keys, _: dict = Depends(admin_user)):
+    return library.preview_delete(body.keys)
 
 
 @app.post("/api/library/check")

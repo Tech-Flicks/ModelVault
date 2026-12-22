@@ -2,6 +2,7 @@ import { ArrowDownToLine, ChartColumn, HardDrive, Library as LibraryIcon, Link2,
 import { NavLink, Route, Routes } from 'react-router'
 import { api, isActive, queryClient, useAuth, useDownloads, useStorage, useUser } from './api'
 import { bytes } from './format'
+import { Cleanup } from './pages/Cleanup'
 import { Downloads } from './pages/Downloads'
 import { Leaderboard } from './pages/Leaderboard'
 import { Library } from './pages/Library'
@@ -36,6 +37,7 @@ function Private() {
           <Route path="/m/:owner/:name" element={<ModelPage />} />
           <Route path="/leaderboard" element={<Leaderboard />} />
           <Route path="/library" element={<Library />} />
+          <Route path="/library/cleanup" element={<Cleanup />} />
           <Route path="/downloads" element={<Downloads />} />
           <Route path="/links" element={<Links />} />
           <Route path="/settings" element={<Settings />} />
