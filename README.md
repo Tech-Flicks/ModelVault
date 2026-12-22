@@ -11,6 +11,7 @@ A model store for your NAS. Browse Hugging Face, pick a quant, and the GGUF file
 - **Fast, careful downloads**: Hugging Face's Xet protocol with a parallel HTTPS fallback. Pause, resume, survive restarts, limit the speed. Each file is checked against its published SHA-256 before it appears in your folder.
 - **Share links**: send someone a download link with an optional password and expiry date. They need no account.
 - **Library**: also shows models you copied in yourself. Check files for damage, find models that were updated, and copy the command to run them in llama.cpp, Ollama or LM Studio.
+- **Storage cleanup**: see which models take the most space and delete several at once. It shows what you really get back, because quants can share a file.
 - **Accounts**: admins and members.
 
 ## Start
