@@ -26,7 +26,7 @@ from fastapi import HTTPException
 from huggingface_hub.file_download import get_hf_file_metadata
 from huggingface_hub.utils import HfHubHTTPError
 
-from . import config, db, hub, quants
+from . import alerts, config, db, hub, quants
 
 log = logging.getLogger("modelvault.downloads")
 
@@ -449,6 +449,7 @@ class Manager:
                 if task.stop.is_set():
                     raise Stopped
                 self._set(task.id, status="completed", done_bytes=task.job["total_bytes"], finished_at=time.time(), engine=task.engine)
+            alerts.download_finished(task.job)
             self._discard(task.id)
         except Stopped:
             self._set(task.id, done_bytes=task.done_bytes)
@@ -458,6 +459,7 @@ class Manager:
             else:
                 log.exception("download %s failed", task.id)
                 self._set(task.id, status="failed", error=explain(e), done_bytes=task.done_bytes, finished_at=time.time())
+                alerts.download_failed(task.job, explain(e))
         finally:
             with self.lock:
                 try:

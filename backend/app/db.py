@@ -112,7 +112,7 @@ def transaction():
 def init() -> None:
     config.DATA_DIR.mkdir(parents=True, exist_ok=True)
     connect().executescript(SCHEMA)
-    # The database holds password hashes, the Hugging Face token and the Artificial Analysis key.
+    # The database holds password hashes, the Hugging Face token, the Artificial Analysis key and alert webhooks.
     (config.DATA_DIR / "modelvault.db").chmod(0o600)
     connect().execute("DELETE FROM sessions WHERE expires_at < ?", (time.time(),))
 

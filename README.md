@@ -9,6 +9,7 @@ A model store for your NAS. Browse Hugging Face, pick a quant, and the GGUF file
 - **Quant picker**: enter your GPU and RAM once and see which quants fit, with a recommended one selected.
 - **Complete models**: every part of a split model, including a table that several quants share, plus the image projector a vision model needs.
 - **Fast, careful downloads**: Hugging Face's Xet protocol with a parallel HTTPS fallback. Pause, resume, survive restarts, limit the speed. Each file is checked against its published SHA-256 before it appears in your folder.
+- **Alerts** (optional): a message on Discord, ntfy or Unraid when a download finishes or fails, or when a model you own has a newer version.
 - **Share links**: send someone a download link with an optional password and expiry date. They need no account.
 - **Library**: also shows models you copied in yourself. Check files for damage, find models that were updated, and copy the command to run them in llama.cpp, Ollama or LM Studio.
 - **Accounts**: admins and members.
@@ -88,6 +89,18 @@ Create a free key at [Artificial Analysis](https://artificialanalysis.ai/data-ap
 Scores belong to the original model, not to a particular quant. Their list has no Hugging Face names, so ModelVault matches maker and model name exactly and shows nothing when it is not sure. Fine-tunes and modified versions get no score. The free plan is for internal use with credit, so scores are only shown to signed-in people and never on share pages.
 
 The **Leaderboard** page ranks the whole list. Each person chooses which models their chart shows, and the choice is saved with their account. To know which models can be downloaded, ModelVault looks each one up on Hugging Face. This starts the first time someone opens the page, takes several minutes for the full list, and is kept: found models are looked up again after a week, the others after a day.
+
+### Alerts
+
+An admin sets these up under **Settings > Alerts**. ModelVault sends a test message first and saves the channel only when that works.
+
+- **Discord**: create a webhook in the channel's settings and paste its address.
+- **ntfy**: enter the topic's address, on ntfy.sh or your own server, and an access token if the topic is protected.
+- **Unraid** 7.2 or newer: enter the server's address and an API key from **Settings > Management Access > API Keys** that may create notifications. If the container has its own IP address, turn on **Host access to custom networks** in Unraid's Docker settings, or it cannot reach the server.
+
+Paused and cancelled downloads send nothing. If a service cannot be reached, ModelVault tries again for about two and a half hours, unless it is restarted. With `PUBLIC_URL` set, Discord and ntfy messages link to the right page.
+
+ModelVault looks for newer versions once a day. You can change this to once a week or switch it off. Each new version is announced once, and the library shows an **Update** button next to the model. Nothing is downloaded by itself.
 
 If you have memory to spare, add `HF_XET_HIGH_PERFORMANCE: "1"` to the service's environment to let Xet use more of the connection.
 

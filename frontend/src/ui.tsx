@@ -182,6 +182,17 @@ export const Field = ({ label, hint, children }: { label: string; hint?: ReactNo
   </label>
 )
 
+/** One topic on the settings page. */
+export const Section = ({ title, about, children }: { title: string; about?: ReactNode; children: ReactNode }) => (
+  <section className="border-line grid gap-4 border-t py-8 first-of-type:border-t-0 first-of-type:pt-0 lg:grid-cols-[16rem_1fr] lg:gap-10">
+    <div>
+      <h2 className="font-semibold">{title}</h2>
+      {about && <p className="text-muted mt-1 text-sm">{about}</p>}
+    </div>
+    <div className="max-w-xl">{children}</div>
+  </section>
+)
+
 type Toast = (message: string, bad?: boolean) => void
 const ToastContext = createContext<Toast>(() => {})
 export const useToast = () => useContext(ToastContext)

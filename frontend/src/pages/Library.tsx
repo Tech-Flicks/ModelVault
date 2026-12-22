@@ -15,16 +15,17 @@ export function Library() {
   const used = useStorage().data?.models
   const [open, setOpen] = useState<Open>(null)
   const [filter, setFilter] = useState('')
-  const updates = useQuery({ queryKey: ['updates'], queryFn: () => api<Update[]>('/library/updates'), enabled: false })
-  const { run } = useAction()
+  const updates = useQuery({ queryKey: ['updates'], queryFn: () => api<{ checked_at: number | null; updates: Update[] }>('/library/updates/latest') })
+  const found = updates.data?.updates
+  const { busy, run } = useAction()
   if (error && !items) return <Problem error={error} retry={refetch} />
   if (!items) return <Spinner label="Reading the models folder" />
 
   const shown = items.filter((i) => `${i.folder} ${i.name}`.toLowerCase().includes(filter.toLowerCase()))
   const checkUpdates = () =>
     run(async () => {
-      const r = await updates.refetch()
-      if (r.error) throw r.error
+      await api('/library/updates')
+      await updates.refetch()
     })
 
   return (
@@ -33,7 +34,7 @@ export function Library() {
         {items.length > 0 && (
           <>
             <input type="search" aria-label="Filter your models" placeholder="Filter" value={filter} onChange={(e) => setFilter(e.target.value)} className="field h-9 w-40" />
-            <Button icon={<ArrowUpCircle size={16} />} busy={updates.isFetching} onClick={checkUpdates}>Check for updates</Button>
+            <Button icon={<ArrowUpCircle size={16} />} busy={busy} onClick={checkUpdates}>Check for updates</Button>
           </>
         )}
       </PageTitle>
@@ -45,10 +46,10 @@ export function Library() {
         <>
           <p className="text-muted mb-4 text-sm">
             {items.length} {items.length === 1 ? 'model' : 'models'}{used !== undefined && `, ${bytes(used)}`}.
-            {updates.data && ` ${updates.data.length ? `${updates.data.length} can be updated.` : 'Everything is up to date.'}`}
+            {updates.data?.checked_at && ` ${found?.length ? `${found.length} can be updated` : 'Everything is up to date'}, checked ${ago(updates.data.checked_at)}.`}
           </p>
           <ul className="space-y-3">
-            {shown.map((i) => <Row key={i.key} item={i} update={updates.data?.find((u) => u.key === i.key)} open={setOpen} />)}
+            {shown.map((i) => <Row key={i.key} item={i} update={found?.find((u) => u.key === i.key)} open={setOpen} />)}
           </ul>
           {!shown.length && <Empty title={`Nothing matches “${filter}”`} />}
         </>
@@ -78,7 +79,7 @@ function Row({ item: i, update, open }: { item: LibraryItem; update?: Update; op
     run(async () => {
       await api('/downloads', 'POST', { repo: update!.repo, variants: [update!.remote_key], companions: update!.companions })
       queryClient.invalidateQueries({ queryKey: ['downloads'] })
-      queryClient.removeQueries({ queryKey: ['updates'] })
+      queryClient.invalidateQueries({ queryKey: ['updates'] })
       navigate('/downloads')
     })
 

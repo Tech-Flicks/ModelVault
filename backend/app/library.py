@@ -3,6 +3,7 @@
 Models copied in by hand or by another tool therefore show up too.
 """
 
+import hashlib
 import json
 import os
 import shutil
@@ -170,9 +171,13 @@ def start_check(key: str) -> None:
     threading.Thread(target=work, daemon=True).start()
 
 
-def updates() -> list[dict]:
-    """Models whose files were replaced on Hugging Face since they were downloaded."""
+def updates(skipped: dict[str, str] | None = None) -> list[dict]:
+    """Models whose files were replaced on Hugging Face since they were downloaded.
+
+    With `skipped`, one repository that cannot be read does not end the check. It is noted there instead.
+    """
     out, remote = [], {}
+    in_a_row = 0
     for item in items():
         if not item["repo"] or item["downloading"]:
             continue
@@ -180,9 +185,13 @@ def updates() -> list[dict]:
         if repo not in remote:
             try:
                 remote[repo] = hub.model(repo)
+                in_a_row = 0
             except HTTPException as e:
                 if e.status_code != 404:
-                    raise
+                    in_a_row += 1
+                    if skipped is None or e.status_code == 429 or in_a_row == 3:
+                        raise  # asking about the rest would not go better
+                    skipped[repo] = e.detail
                 remote[repo] = None  # removed or renamed upstream: keep the local copy
         if not remote[repo]:
             continue
@@ -195,8 +204,10 @@ def updates() -> list[dict]:
             tables = {c["key"] for c in remote[repo]["companions"] if c["kind"] == "table"}
             used = [r["remote_path"] for r in records if r["remote_path"] in tables]
             defaults = [k for k in remote[repo]["default_companions"] if not used or k not in tables]
+            latest = sorted(latest_by_path.get(r["remote_path"]) or "" for r in records)
             out.append(
-                {"key": item["key"], "repo": repo, "remote_key": quants.shard_info(records[0]["remote_path"])[0],
+                {"key": item["key"], "repo": repo, "name": " ".join(filter(None, (repo.split("/")[1], item["quant"]))),
+                 "version": hashlib.sha256("".join(latest).encode()).hexdigest()[:16], "remote_key": quants.shard_info(records[0]["remote_path"])[0],
                  "companions": defaults + used}
             )
     return out

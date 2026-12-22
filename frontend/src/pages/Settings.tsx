@@ -1,11 +1,12 @@
 import { useQuery } from '@tanstack/react-query'
 import { LogOut, Trash2 } from 'lucide-react'
-import { type FormEvent, type ReactNode, useState } from 'react'
+import { type FormEvent, useState } from 'react'
 import { signOut } from '../App'
 import { api, queryClient, useAuth, type User, useScores, useUser } from '../api'
 import { ago } from '../format'
 import { applyTheme, savedTheme, type Theme } from '../theme'
-import { Button, Dialog, Field, PageTitle, Problem, Spinner, useAction } from '../ui'
+import { Button, Dialog, Field, PageTitle, Problem, Section, Spinner, useAction } from '../ui'
+import { Alerts } from './Alerts'
 
 interface Config {
   engine: 'auto' | 'http'
@@ -18,16 +19,6 @@ interface Config {
   aa_api_key_hint: string | null
 }
 
-const Section = ({ title, about, children }: { title: string; about?: ReactNode; children: ReactNode }) => (
-  <section className="border-line grid gap-4 border-t py-8 first-of-type:border-t-0 first-of-type:pt-0 lg:grid-cols-[16rem_1fr] lg:gap-10">
-    <div>
-      <h2 className="font-semibold">{title}</h2>
-      {about && <p className="text-muted mt-1 text-sm">{about}</p>}
-    </div>
-    <div className="max-w-xl">{children}</div>
-  </section>
-)
-
 export function Settings() {
   const user = useUser()
   const version = useAuth().data?.version
@@ -36,6 +27,7 @@ export function Settings() {
       <PageTitle title="Settings" />
       <Machine user={user} />
       {user.role === 'admin' && <Server />}
+      {user.role === 'admin' && <Alerts />}
       {user.role === 'admin' && <People me={user} />}
       <Account />
       <p className="text-muted text-xs">ModelVault {version}</p>
