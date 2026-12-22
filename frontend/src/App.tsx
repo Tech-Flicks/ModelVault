@@ -78,7 +78,7 @@ function Sidebar() {
             end={to === '/'}
             className={({ isActive: here }) =>
               cx(
-                'relative flex flex-col items-center gap-1 rounded-md px-1 py-2.5 text-xs font-medium md:flex-row md:gap-3 md:px-2 md:py-2 md:text-sm',
+                'relative flex flex-col items-center gap-1 rounded-md px-0.5 py-2.5 text-xs font-medium whitespace-nowrap max-[350px]:text-[11px] md:flex-row md:gap-3 md:px-2 md:py-2 md:text-sm',
                 here ? 'text-accent md:bg-sunken md:text-ink' : 'text-muted hover:text-ink',
               )
             }
