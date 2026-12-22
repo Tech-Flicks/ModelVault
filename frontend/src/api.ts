@@ -159,6 +159,8 @@ export interface Job {
   username: string
   created_at: number
   finished_at: number | null
+  /** Set while the download is waiting for this time, in Unix seconds. */
+  start_at: number | null
   files: { path: string; size: number }[]
 }
 export interface LibraryItem {
@@ -219,6 +221,9 @@ export interface Storage {
 
 const ACTIVE = ['queued', 'downloading', 'verifying']
 export const isActive = (j: Job) => ACTIVE.includes(j.status)
+export const isScheduled = (j: Job) => j.status === 'queued' && j.start_at !== null
+/** Running, or next in line. */
+export const isMoving = (j: Job) => isActive(j) && !isScheduled(j)
 
 export const useAuth = () => useQuery({ queryKey: ['auth'], queryFn: () => api<AuthState>('/auth/state') })
 export const useUser = () => useAuth().data!.user!
@@ -255,5 +260,5 @@ export const useDownloads = () =>
       }
       return jobs
     },
-    refetchInterval: (q) => (q.state.data?.some(isActive) ? 1000 : 8000),
+    refetchInterval: (q) => (q.state.data?.some(isMoving) ? 1000 : 8000),
   })

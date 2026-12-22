@@ -1,6 +1,6 @@
 import { ArrowDownToLine, ChartColumn, HardDrive, Library as LibraryIcon, Link2, LogOut, Search, Settings as SettingsIcon } from 'lucide-react'
 import { NavLink, Route, Routes } from 'react-router'
-import { api, isActive, queryClient, useAuth, useDownloads, useStorage, useUser } from './api'
+import { api, isMoving, queryClient, useAuth, useDownloads, useStorage, useUser } from './api'
 import { bytes } from './format'
 import { Cleanup } from './pages/Cleanup'
 import { Downloads } from './pages/Downloads'
@@ -65,7 +65,7 @@ export const Brand = () => (
 
 function Sidebar() {
   const user = useUser()
-  const active = useDownloads().data?.filter(isActive).length ?? 0
+  const active = useDownloads().data?.filter(isMoving).length ?? 0
   const storage = useStorage().data
   return (
     <aside className="border-line bg-bg fixed inset-x-0 bottom-0 z-20 border-t md:sticky md:top-0 md:flex md:h-dvh md:w-56 md:shrink-0 md:flex-col md:border-t-0 md:border-r md:px-4 md:py-7">
