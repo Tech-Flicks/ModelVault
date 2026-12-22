@@ -4,6 +4,10 @@ A model store for your NAS. Browse Hugging Face, pick a quant, and the GGUF file
 
 ![The store, with trending GGUF models from Hugging Face](docs/screenshots/store.png)
 
+| Model page | Leaderboard (sample data) |
+| --- | --- |
+| ![A model's description from Hugging Face](docs/screenshots/model.png) | ![The leaderboard with invented models and scores](docs/screenshots/leaderboard.png) |
+
 | Library | Downloads |
 | --- | --- |
 | ![The library, with the models on the NAS](docs/screenshots/library.png) | ![A download at 238 MB/s, above the finished ones](docs/screenshots/downloads.png) |
