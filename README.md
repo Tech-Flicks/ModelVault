@@ -2,6 +2,12 @@
 
 A model store for your NAS. Browse Hugging Face, pick a quant, and the GGUF files land in a normal folder that every computer on your network can read.
 
+![The store, with trending GGUF models from Hugging Face](docs/screenshots/store.png)
+
+| Library | Downloads |
+| --- | --- |
+| ![The library, with the models on the NAS](docs/screenshots/library.png) | ![A download at 238 MB/s, above the finished ones](docs/screenshots/downloads.png) |
+
 - **Store**: search and filter GGUF models with logos, descriptions, downloads, likes and licenses, straight from Hugging Face.
 - **Paste anything**: a Hugging Face page, a file link, or an `ollama run hf.co/…` line opens the model with that quant selected.
 - **Intelligence scores** (optional): with a free Artificial Analysis key, models show their score and rank, and the store can sort by it.
