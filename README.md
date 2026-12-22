@@ -40,7 +40,7 @@ Open the Unraid terminal and paste this. It adds a ready-filled form, and leaves
 
 ```sh
 F=/boot/config/plugins/dockerMan/templates-user/my-ModelVault.xml
-[ -e "$F" ] && echo "You already have a ModelVault form" || curl -fsSL -o "$F" https://raw.githubusercontent.com/Tech-Flicks/ModelVault/main/unraid/modelvault.xml
+[ -e "$F" ] && echo "You already have a ModelVault form" || curl -fsSL -o "$F" https://raw.githubusercontent.com/Tech-Flicks/ModelVault/main/templates/modelvault.xml
 ```
 
 1. Go to **Docker > Add Container** and choose **ModelVault** under **Template**.
@@ -139,3 +139,7 @@ python -m tests.live_check                                        # the real one
 MODELS_DIR=/tmp/models DATA_DIR=/tmp/data uvicorn app.main:app --port 8080
 cd frontend && npm install && npm run dev
 ```
+
+## License
+
+[MIT](LICENSE)

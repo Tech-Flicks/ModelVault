@@ -11,7 +11,9 @@
   <Project>https://github.com/Tech-Flicks/ModelVault</Project>
   <Overview>A model store for your NAS. Browse Hugging Face, pick a quant, and the GGUF files land in a normal share that every computer on your network can read. Open the WebUI right after installing and create the admin account: until then, anyone who can reach the page can create it.</Overview>
   <Category>AI: Downloaders:</Category>
+  <ExtraSearchTerms>gguf huggingface llm llama.cpp ollama lm studio model downloader</ExtraSearchTerms>
   <WebUI>http://[IP]:[PORT:8080]</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/Tech-Flicks/ModelVault/main/templates/modelvault.xml</TemplateURL>
   <Icon>https://raw.githubusercontent.com/Tech-Flicks/ModelVault/main/frontend/public/icon.png</Icon>
   <Config Name="Port" Target="8080" Default="8029" Mode="tcp" Description="Port for the web page. Change it if another container uses it." Type="Port" Display="always" Required="true" Mask="false">8029</Config>
   <Config Name="Models" Target="/models" Default="/mnt/user/models" Mode="rw" Description="Share where the models should appear." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/models</Config>
