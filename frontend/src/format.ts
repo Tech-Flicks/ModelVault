@@ -34,6 +34,17 @@ export function ago(when: string | number): string {
   return relative.format(Math.round(s / 86400 / 365), 'year')
 }
 
+/** "today at 11:00 PM", in the time zone of whoever is looking. Takes Unix seconds. */
+export function clock(when: number): string {
+  const d = new Date(when * 1000)
+  const day = (n: number) => new Date(new Date().setDate(new Date().getDate() + n)).toDateString()
+  const name =
+    d.toDateString() === day(0) ? 'today'
+    : d.toDateString() === day(1) ? 'tomorrow'
+    : d.toLocaleDateString('en', { weekday: 'long', month: 'short', day: 'numeric' })
+  return `${name} at ${d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+}
+
 export function duration(s: number): string {
   if (!isFinite(s)) return ''
   if (s < 60) return `${Math.ceil(s)}s`

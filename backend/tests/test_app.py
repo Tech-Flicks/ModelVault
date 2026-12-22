@@ -266,6 +266,67 @@ def test_restart_continues_the_queue(client, wait):
     wait(job, "completed")
 
 
+def due(job):
+    """Let the start time of a scheduled download arrive."""
+    db.run("UPDATE jobs SET start_at = ? WHERE id = ?", (time.time() - 1, job))
+    downloader.manager.wake.set()
+
+
+def test_scheduled_download_waits_for_its_time(client, wait, fake):
+    at = time.time() + 3600
+    (job,) = add(client, "Tiny-Q8_0.gguf", start_at=at)
+    (now,) = add(client, "Tiny-Q4_K_M.gguf")  # a waiting download does not hold up the others
+    wait(now, "completed")
+    held = wait(job, "queued")
+    assert held["start_at"] == at and job not in downloader.manager.tasks
+    r = client.post("/api/downloads", json={"repo": REPO, "variants": ["Tiny-Q8_0.gguf"]})
+    assert r.status_code == 409
+
+    downloader.manager.shutdown()  # the time also survives a restart
+    downloader.manager.start()
+    time.sleep(0.2)
+    assert wait(job, "queued")["start_at"] == at
+    due(job)
+    assert wait(job, "completed")["start_at"] is None
+
+
+def test_scheduled_download_can_start_now(client, wait):
+    (job,) = add(client, "Tiny-Q8_0.gguf", start_at=time.time() + 3600)
+    client.post(f"/api/downloads/{job}/resume")
+    wait(job, "completed")
+    assert client.post(f"/api/downloads/{job}/schedule", json={"start_at": time.time() + 60}).status_code == 409
+
+
+def test_running_download_can_move_to_later(client, wait, fake):
+    fake.delay.clear()
+    (job,) = add(client, "Tiny-Q8_0.gguf")
+    wait(job, "downloading")
+    at = time.time() + 3600
+    assert client.post(f"/api/downloads/{job}/schedule", json={"start_at": at}).status_code == 200
+    fake.delay.set()
+    while job in downloader.manager.tasks:
+        time.sleep(0.01)
+    time.sleep(0.2)
+    assert wait(job, "queued")["start_at"] == at and job not in downloader.manager.tasks
+    due(job)
+    wait(job, "completed")
+
+
+def test_start_time_is_checked(client):
+    for bad in (time.time() * 1000, -5):  # milliseconds by mistake
+        r = client.post("/api/downloads", json={"repo": REPO, "variants": ["Tiny-Q8_0.gguf"], "start_at": bad})
+        assert r.status_code == 422
+    assert client.get("/api/downloads").json() == []
+
+
+def test_database_from_an_older_version_gets_start_times(client, wait):
+    db.run("ALTER TABLE jobs DROP COLUMN start_at")
+    db.init()
+    db.init()
+    (job,) = add(client, "Tiny-Q4_K_M.gguf")
+    wait(job, "completed")
+
+
 # A table that every quant needs as its second part
 
 SPLIT = "Acme/Split-GGUF"

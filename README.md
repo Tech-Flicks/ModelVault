@@ -9,6 +9,7 @@ A model store for your NAS. Browse Hugging Face, pick a quant, and the GGUF file
 - **Quant picker**: enter your GPU and RAM once and see which quants fit, with a recommended one selected.
 - **Complete models**: every part of a split model, including a table that several quants share, plus the image projector a vision model needs.
 - **Fast, careful downloads**: Hugging Face's Xet protocol with a parallel HTTPS fallback. Pause, resume, survive restarts, limit the speed. Each file is checked against its published SHA-256 before it appears in your folder.
+- **Overnight downloads**: use **Start later** to queue big models for a set time, or move a running download to tonight. The time is the one on your own clock, whatever time zone the container uses. If the server is off at that moment, the download starts when it is back.
 - **Share links**: send someone a download link with an optional password and expiry date. They need no account.
 - **Library**: also shows models you copied in yourself. Check files for damage, find models that were updated, and copy the command to run them in llama.cpp, Ollama or LM Studio.
 - **Accounts**: admins and members.
