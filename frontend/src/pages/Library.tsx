@@ -44,7 +44,7 @@ export function Library() {
       </PageTitle>
       {items.length === 0 ? (
         <Empty title="Your vault is empty">
-          Download a model from the <Link to="/" className="text-accent underline">store</Link>, or copy GGUF files into the models folder. Both show up here.
+          Download a model from the <Link to="/" className="text-accent underline">Model Hub</Link>, or copy GGUF files into the models folder. Both show up here.
         </Empty>
       ) : (
         <>

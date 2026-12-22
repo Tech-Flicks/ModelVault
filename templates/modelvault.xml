@@ -9,7 +9,7 @@
   <Privileged>false</Privileged>
   <Support>https://github.com/Tech-Flicks/ModelVault/issues</Support>
   <Project>https://github.com/Tech-Flicks/ModelVault</Project>
-  <Overview>A model store for your NAS. Browse Hugging Face, pick a quant, and the GGUF files land in a normal share that every computer on your network can read. Open the WebUI right after installing and create the admin account: until then, anyone who can reach the page can create it.</Overview>
+  <Overview>A model hub for your NAS. Browse Hugging Face, pick a quant, and the GGUF files land in a normal share that every computer on your network can read. Open the WebUI right after installing and create the admin account: until then, anyone who can reach the page can create it.</Overview>
   <Category>AI: Downloaders:</Category>
   <ExtraSearchTerms>gguf huggingface llm llama.cpp ollama lm studio model downloader</ExtraSearchTerms>
   <WebUI>http://[IP]:[PORT:8080]</WebUI>

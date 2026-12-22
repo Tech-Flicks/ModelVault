@@ -58,7 +58,7 @@ jobs:
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.version=${{ steps.version.outputs.version }}
             org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.description=Self-hosted store for GGUF models from Hugging Face
+            org.opencontainers.image.description=Self-hosted model hub for GGUF models from Hugging Face
           cache-from: type=gha
           cache-to: type=gha,mode=max
 

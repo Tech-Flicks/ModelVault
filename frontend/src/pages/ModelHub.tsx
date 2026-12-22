@@ -43,7 +43,7 @@ const TASKS = [
 /** Anything with a slash may be a link or a repository name rather than a search. */
 const couldBeLink = (text: string) => text.includes('/')
 
-export function Store() {
+export function ModelHub() {
   const [url, setUrl] = useSearchParams()
   const navigate = useNavigate()
   const toast = useToast()

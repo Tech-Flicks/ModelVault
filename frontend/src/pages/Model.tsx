@@ -9,7 +9,7 @@ import { fit, fitLabel, memoryNeeded, quality, recommend } from '../fit'
 import { ago, bytes, clock, context, count, params, score, task } from '../format'
 import { StartLater } from '../later'
 import { Button, cx, Empty, Logo, Problem, ScoreCredit, Spinner, useAction } from '../ui'
-import { ModelCard } from './Store'
+import { ModelCard } from './ModelHub'
 
 export function ModelPage() {
   const { owner, name } = useParams()

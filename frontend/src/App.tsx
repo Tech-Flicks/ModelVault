@@ -9,9 +9,9 @@ import { Library } from './pages/Library'
 import { Links } from './pages/Links'
 import { Login } from './pages/Login'
 import { ModelPage } from './pages/Model'
+import { ModelHub } from './pages/ModelHub'
 import { Settings } from './pages/Settings'
 import { SharePage } from './pages/Share'
-import { Store } from './pages/Store'
 import { Button, cx, Empty, Meter, Problem, Spinner } from './ui'
 
 export function App() {
@@ -33,7 +33,7 @@ function Private() {
       <Sidebar />
       <main className="min-w-0 grow px-4 pt-6 pb-24 sm:px-8 md:py-8">
         <Routes>
-          <Route path="/" element={<Store />} />
+          <Route path="/" element={<ModelHub />} />
           <Route path="/m/:owner/:name" element={<ModelPage />} />
           <Route path="/leaderboard" element={<Leaderboard />} />
           <Route path="/library" element={<Library />} />
@@ -49,7 +49,7 @@ function Private() {
 }
 
 const NAV = [
-  { to: '/', label: 'Store', icon: Search },
+  { to: '/', label: 'Model Hub', icon: Search },
   { to: '/leaderboard', label: 'Leaderboard', icon: ChartColumn },
   { to: '/library', label: 'Library', icon: LibraryIcon },
   { to: '/downloads', label: 'Downloads', icon: ArrowDownToLine },
