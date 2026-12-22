@@ -323,6 +323,15 @@ def _search_text(group: dict) -> str:
     return "-".join(words) or group["name"]
 
 
+def top_repo(index: dict, group: dict, task: str = "", size: str = "", ttl: float = 0, best_run: bool = False) -> dict | None:
+    """The most downloaded GGUF repository of a ranked model. With best_run, its top score has to apply to it."""
+    for m in hub.find(_search_text(group), "", task, size, limit=30, ttl=ttl):
+        hit = _find(index, m)
+        if hit and hit[0] is group and (not best_run or hit[1][0] is group["runs"][0]):
+            return m
+    return None
+
+
 def search(q: str, author: str, task: str, size: str, cursor: str) -> dict:
     """Models with a score, best first. Hugging Face cannot sort by a score it does not know."""
     refresh_if_old()
@@ -335,19 +344,12 @@ def search(q: str, author: str, task: str, size: str, cursor: str) -> dict:
         return {"models": sorted((m for m in found if m["aa"]), key=lambda m: -m["aa"]["score"]), "cursor": None}
 
     # No search words: walk down the ranking and show the most downloaded repository of each model.
-    def best(group: dict) -> dict | None:
-        for m in hub.find(_search_text(group), "", task, size, limit=30, ttl=6 * 3600):
-            hit = _find(index, m)
-            if hit and hit[0] is group:
-                return m
-        return None
-
     ranked = index["ranked"]
     at = int(cursor) if cursor.isdecimal() else 0
     stop, out = min(len(ranked), at + SCAN_LIMIT), []
     with ThreadPoolExecutor(8) as pool:
         while at < stop and len(out) < hub.PAGE:
             batch = ranked[at : at + SCAN]
-            out += [m for m in pool.map(best, batch) if m]
+            out += [m for m in pool.map(lambda g: top_repo(index, g, task, size, ttl=6 * 3600), batch) if m]
             at += len(batch)
     return {"models": annotate(out), "cursor": str(at) if at < len(ranked) else None}

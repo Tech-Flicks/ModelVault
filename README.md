@@ -5,6 +5,7 @@ A model store for your NAS. Browse Hugging Face, pick a quant, and the GGUF file
 - **Store**: search and filter GGUF models with logos, descriptions, downloads, likes and licenses, straight from Hugging Face.
 - **Paste anything**: a Hugging Face page, a file link, or an `ollama run hf.co/…` line opens the model with that quant selected.
 - **Intelligence scores** (optional): with a free Artificial Analysis key, models show their score and rank, and the store can sort by it.
+- **Leaderboard**: a ranked chart of the scored models. Choose which ones it shows, and open the ones you can download.
 - **Quant picker**: enter your GPU and RAM once and see which quants fit, with a recommended one selected.
 - **Complete models**: every part of a split model, including a table that several quants share, plus the image projector a vision model needs.
 - **Fast, careful downloads**: Hugging Face's Xet protocol with a parallel HTTPS fallback. Pause, resume, survive restarts, limit the speed. Each file is checked against its published SHA-256 before it appears in your folder.
@@ -85,6 +86,8 @@ A token is optional. It raises rate limits and gives access to gated models whos
 Create a free key at [Artificial Analysis](https://artificialanalysis.ai/data-api) and save it under **Settings > Intelligence scores**. ModelVault then fetches their list once a day. Without a key, nothing is requested and the store looks the same as before.
 
 Scores belong to the original model, not to a particular quant. Their list has no Hugging Face names, so ModelVault matches maker and model name exactly and shows nothing when it is not sure. Fine-tunes and modified versions get no score. The free plan is for internal use with credit, so scores are only shown to signed-in people and never on share pages.
+
+The **Leaderboard** page ranks the whole list. Each person chooses which models their chart shows, and the choice is saved with their account. To know which models can be downloaded, ModelVault looks each one up on Hugging Face. This starts the first time someone opens the page, takes several minutes for the full list, and is kept: found models are looked up again after a week, the others after a day.
 
 If you have memory to spare, add `HF_XET_HIGH_PERFORMANCE: "1"` to the service's environment to let Xet use more of the connection.
 

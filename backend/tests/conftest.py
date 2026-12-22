@@ -15,7 +15,7 @@ for name in ("HF_TOKEN", "AA_API_KEY", "HTTPS_PROXY", "HTTP_PROXY", "https_proxy
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app import auth, config, downloader, hub, library, main, scores, shares  # noqa: E402
+from app import auth, config, downloader, hub, leaderboard, library, main, scores, shares  # noqa: E402
 
 PASSWORD = "correct horse"
 
@@ -52,6 +52,8 @@ def client(fake, tmp_path, monkeypatch):
     config.MODELS_DIR.mkdir()
     hub.clear_cache()
     monkeypatch.setattr(scores, "_failed", None)
+    monkeypatch.setattr(leaderboard, "_retry_at", 0)
+    monkeypatch.setattr(leaderboard, "PAUSE", 0)
     library.checks.clear()
     auth.login_limit.failures.clear()
     shares.unlock_limit.failures.clear()

@@ -15,7 +15,7 @@ os.environ["MODELS_DIR"] = f"{_tmp.name}/models"
 os.environ["DATA_DIR"] = f"{_tmp.name}/data"
 Path(_tmp.name, "models").mkdir()
 
-from app import config, db, downloader, hub, library, scores  # noqa: E402
+from app import config, db, downloader, hub, leaderboard, library, scores  # noqa: E402
 
 REPO = "ggml-org/models"
 SPLIT = "tinyllamas/split/stories15M-q8_0.gguf"
@@ -81,6 +81,14 @@ def main() -> None:
     check("sorting by score finds every model", [r["aa"]["rank"] for r in ranked] == [1, 2, 3, 4, 5], [r["id"] for r in ranked])
     found = scores.search("qwen4", "", "", "", "")["models"]
     check("a search can be sorted by score", found, [r["id"] for r in found][:8])
+    end = time.time() + 60
+    while (board := leaderboard.view())["checking"] and time.time() < end:
+        time.sleep(0.2)
+    check("the leaderboard links every open model", all(m["repo"] for m in board["models"]), [m["repo"] for m in board["models"]])
+    makers = ["Anthropic", "OpenAI", "Google", "Meta", "xAI", "Amazon", "NVIDIA", "Mistral", "DeepSeek", "Kimi", "MiniMax", "Z AI",
+              "Tencent", "Thinking Machines", "Upstage", "Microsoft", "IBM", "Cohere", "Xiaomi"]
+    missing = [m for m in makers if not hub.logo(leaderboard.logo_org(m))]
+    check("makers have a logo", not missing, missing)
     db.set_setting("aa_api_key", "")
 
     manager.start()

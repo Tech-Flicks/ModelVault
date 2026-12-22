@@ -1,8 +1,9 @@
-import { ArrowDownToLine, HardDrive, Library as LibraryIcon, Link2, LogOut, Search, Settings as SettingsIcon } from 'lucide-react'
+import { ArrowDownToLine, ChartColumn, HardDrive, Library as LibraryIcon, Link2, LogOut, Search, Settings as SettingsIcon } from 'lucide-react'
 import { NavLink, Route, Routes } from 'react-router'
 import { api, isActive, queryClient, useAuth, useDownloads, useStorage, useUser } from './api'
 import { bytes } from './format'
 import { Downloads } from './pages/Downloads'
+import { Leaderboard } from './pages/Leaderboard'
 import { Library } from './pages/Library'
 import { Links } from './pages/Links'
 import { Login } from './pages/Login'
@@ -33,6 +34,7 @@ function Private() {
         <Routes>
           <Route path="/" element={<Store />} />
           <Route path="/m/:owner/:name" element={<ModelPage />} />
+          <Route path="/leaderboard" element={<Leaderboard />} />
           <Route path="/library" element={<Library />} />
           <Route path="/downloads" element={<Downloads />} />
           <Route path="/links" element={<Links />} />
@@ -46,6 +48,7 @@ function Private() {
 
 const NAV = [
   { to: '/', label: 'Store', icon: Search },
+  { to: '/leaderboard', label: 'Leaderboard', icon: ChartColumn },
   { to: '/library', label: 'Library', icon: LibraryIcon },
   { to: '/downloads', label: 'Downloads', icon: ArrowDownToLine },
   { to: '/links', label: 'Links', icon: Link2 },
@@ -73,7 +76,7 @@ function Sidebar() {
             end={to === '/'}
             className={({ isActive: here }) =>
               cx(
-                'relative flex flex-col items-center gap-1 rounded-md px-2 py-2.5 text-xs font-medium md:flex-row md:gap-3 md:py-2 md:text-sm',
+                'relative flex flex-col items-center gap-1 rounded-md px-1 py-2.5 text-xs font-medium md:flex-row md:gap-3 md:px-2 md:py-2 md:text-sm',
                 here ? 'text-accent md:bg-sunken md:text-ink' : 'text-muted hover:text-ink',
               )
             }

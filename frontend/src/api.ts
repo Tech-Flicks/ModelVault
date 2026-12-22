@@ -43,8 +43,14 @@ export interface User {
   id: number
   username: string
   role: 'admin' | 'member'
-  prefs: { vram_gb?: number; ram_gb?: number }
+  prefs: { vram_gb?: number; ram_gb?: number; chart?: Chart }
   created_at: number
+}
+/** What the leaderboard shows: a starting point, and what this person changed about it. */
+export interface Chart {
+  base: 'top' | 'open' | 'none'
+  added: string[]
+  removed: string[]
 }
 export interface AuthState {
   needs_setup: boolean
@@ -69,6 +75,27 @@ export interface ScoreStatus {
   updated_at: number | null
   version: number | string | null
   error: string | null
+}
+export interface RankedModel {
+  id: string
+  name: string
+  creator: string
+  logo_org: string
+  rank: number
+  score: number
+  coding: number | null
+  agentic: number | null
+  setting: string | null
+  slug: string | null
+  others: { setting: string | null; score: number }[]
+  /** The most downloaded GGUF repository, when one was found. */
+  repo: string | null
+}
+export interface Leaderboard extends Omit<ScoreStatus, 'models'> {
+  models: RankedModel[]
+  /** Models not looked up on Hugging Face yet, and whether that is going on now. */
+  unchecked: number
+  checking: boolean
 }
 export interface ModelSummary {
   id: string
@@ -179,6 +206,17 @@ export const isActive = (j: Job) => ACTIVE.includes(j.status)
 export const useAuth = () => useQuery({ queryKey: ['auth'], queryFn: () => api<AuthState>('/auth/state') })
 export const useUser = () => useAuth().data!.user!
 export const useScores = () => useQuery({ queryKey: ['scores'], queryFn: () => api<ScoreStatus>('/scores'), staleTime: 60_000 })
+export const useLeaderboard = () =>
+  useQuery({
+    queryKey: ['leaderboard'],
+    queryFn: () => api<Leaderboard>('/leaderboard'),
+    staleTime: 60_000,
+    // Follow along while links are being found, or while the first list is on its way.
+    refetchInterval: (q) => {
+      const d = q.state.data
+      return d?.checking || (d?.enabled && !d.models.length && !d.error) ? 4000 : false
+    },
+  })
 export const useStorage = () =>
   useQuery({ queryKey: ['storage'], queryFn: () => api<Storage>('/storage'), refetchInterval: 30_000 })
 export const useLibrary = () =>

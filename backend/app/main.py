@@ -2,7 +2,7 @@
 
 import logging
 from contextlib import asynccontextmanager
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from starlette.datastructures import MutableHeaders
 
-from . import auth, config, db, hub, library, scores, shares
+from . import auth, config, db, hub, leaderboard, library, scores, shares
 from .auth import admin_user, current_user
 from .downloader import manager
 
@@ -148,7 +148,24 @@ class Prefs(BaseModel):
 
 @app.put("/api/auth/prefs")
 def save_prefs(body: Prefs, user: dict = Depends(current_user)):
-    db.run("UPDATE users SET prefs = ? WHERE id = ?", (body.model_dump_json(), user["id"]))
+    db.run("UPDATE users SET prefs = json_patch(prefs, ?) WHERE id = ?", (body.model_dump_json(), user["id"]))
+    return {"ok": True}
+
+
+ModelIds = Annotated[list[Annotated[str, Field(max_length=300)]], Field(max_length=5000)]
+
+
+class Chart(BaseModel):
+    """What someone shows on the leaderboard: a starting point, and what they changed about it."""
+
+    base: Literal["top", "open", "none"] = "top"
+    added: ModelIds = []
+    removed: ModelIds = []
+
+
+@app.put("/api/auth/chart")
+def save_chart(body: Chart, user: dict = Depends(current_user)):
+    db.run("UPDATE users SET prefs = json_set(prefs, '$.chart', json(?)) WHERE id = ?", (body.model_dump_json(), user["id"]))
     return {"ok": True}
 
 
@@ -216,6 +233,11 @@ def quantizations(owner: str, name: str, _: dict = Depends(current_user)):
 @app.get("/api/scores")
 def score_status(_: dict = Depends(current_user)):
     return scores.status()
+
+
+@app.get("/api/leaderboard")
+def get_leaderboard(_: dict = Depends(current_user)):
+    return leaderboard.view()
 
 
 def _logo_response(owner: str | None) -> Response:
