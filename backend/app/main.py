@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from starlette.datastructures import MutableHeaders
 
-from . import auth, config, db, hub, leaderboard, library, scores, shares
+from . import alerts, auth, config, db, hub, leaderboard, library, scores, shares, watch
 from .auth import admin_user, current_user
 from .downloader import manager
 
@@ -31,10 +31,14 @@ async def lifespan(_: FastAPI):
         config.PARTIAL_DIR.mkdir(parents=True, exist_ok=True)
     except OSError as e:
         logging.error("The models folder %s is not writable: %s. Check PUID and PGID.", config.MODELS_DIR, e)
+    alerts.sender.start()
     manager.start()
+    watch.start()
     scores.refresh_if_old()
     yield
+    watch.shutdown()
     manager.shutdown()
+    alerts.sender.shutdown()
 
 
 class Guard:
@@ -350,7 +354,12 @@ def library_file(path: str = Query(max_length=2000), _: dict = Depends(current_u
 
 @app.get("/api/library/updates")
 def library_updates(_: dict = Depends(current_user)):
-    return library.updates()
+    return watch.check()
+
+
+@app.get("/api/library/updates/latest")
+def latest_updates(_: dict = Depends(current_user)):
+    return watch.latest()
 
 
 # Shares ------------------------------------------------------------------------------------------
@@ -446,6 +455,56 @@ def put_settings(body: SettingsIn, _: dict = Depends(admin_user)):
         scores.forget()
     manager.wake.set()
     return {"ok": True, "account": account}
+
+
+# Alerts ------------------------------------------------------------------------------------------
+
+ChannelName = Literal["discord", "ntfy", "unraid"]
+
+
+class ChannelIn(BaseModel):
+    url: str = Field(max_length=500)
+    secret: str = Field("", max_length=500)  # empty: keep the saved one, as long as the address is the same
+    insecure: bool = False
+
+
+class AlertsIn(BaseModel):
+    finished: bool | None = None
+    failed: bool | None = None
+    updates: bool | None = None
+    check_every: Literal["day", "week", "never"] | None = None
+
+
+@app.get("/api/alerts")
+def get_alerts(_: dict = Depends(admin_user)):
+    return {**alerts.view(), "check": watch.status()}
+
+
+@app.put("/api/alerts")
+def put_alerts(body: AlertsIn, _: dict = Depends(admin_user)):
+    values = body.model_dump(exclude_none=True)
+    if every := values.pop("check_every", None):
+        watch.set_every(every)
+    alerts.save_events(values)
+    return {"ok": True}
+
+
+@app.put("/api/alerts/{name}")
+def put_channel(name: ChannelName, body: ChannelIn, _: dict = Depends(admin_user)):
+    alerts.save_channel(name, body.model_dump())
+    return {"ok": True}
+
+
+@app.post("/api/alerts/{name}/test")
+def test_channel(name: ChannelName, _: dict = Depends(admin_user)):
+    alerts.test(name)
+    return {"ok": True}
+
+
+@app.delete("/api/alerts/{name}")
+def delete_channel(name: ChannelName, _: dict = Depends(admin_user)):
+    alerts.remove_channel(name)
+    return {"ok": True}
 
 
 # The web app -------------------------------------------------------------------------------------

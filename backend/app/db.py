@@ -115,7 +115,7 @@ def init() -> None:
     connect().executescript(SCHEMA)
     if not any(c["name"] == "start_at" for c in all("PRAGMA table_info(jobs)")):  # made before 0.3.0
         run("ALTER TABLE jobs ADD COLUMN start_at REAL")
-    # The database holds password hashes, the Hugging Face token and the Artificial Analysis key.
+    # The database holds password hashes, the Hugging Face token, the Artificial Analysis key and alert webhooks.
     (config.DATA_DIR / "modelvault.db").chmod(0o600)
     connect().execute("DELETE FROM sessions WHERE expires_at < ?", (time.time(),))
 
