@@ -87,7 +87,7 @@ Create a free key at [Artificial Analysis](https://artificialanalysis.ai/data-ap
 
 Scores belong to the original model, not to a particular quant. Their list has no Hugging Face names, so ModelVault matches maker and model name exactly and shows nothing when it is not sure. Fine-tunes and modified versions get no score. The free plan is for internal use with credit, so scores are only shown to signed-in people and never on share pages.
 
-The **Leaderboard** page ranks the whole list. Each person chooses which models their chart shows, and the choice is saved with their account. To know which models can be downloaded, ModelVault looks each one up on Hugging Face. This starts the first time someone opens the page, takes several minutes for the full list, and is kept: found models are looked up again after a week, the others after a day.
+The **Leaderboard** page ranks the whole list. Each person chooses which models their chart shows, and the choice is saved with their account. It can also be limited to models that fit the GPU and RAM entered under **Settings > Your machine**. A model counts as fitting when a quant of at least 4 bits does, because smaller ones can fall far short of the score. To know which models can be downloaded, ModelVault looks each one up on Hugging Face. This starts the first time someone opens the page, takes several minutes for the full list, and is kept: found models are looked up again after a week, the others after a day.
 
 If you have memory to spare, add `HF_XET_HIGH_PERFORMANCE: "1"` to the service's environment to let Xet use more of the connection.
 

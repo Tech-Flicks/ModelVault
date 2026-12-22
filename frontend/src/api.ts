@@ -49,6 +49,8 @@ export interface User {
 /** What the leaderboard shows: a starting point, and what this person changed about it. */
 export interface Chart {
   base: 'top' | 'open' | 'none'
+  /** Limits the chart to what this person's machine can run. */
+  fits?: 'any' | 'gpu' | 'memory'
   added: string[]
   removed: string[]
 }
@@ -90,6 +92,9 @@ export interface RankedModel {
   others: { setting: string | null; score: number }[]
   /** The most downloaded GGUF repository, when one was found. */
   repo: string | null
+  /** Its complete quants of up to 8 bits, smallest first, and the projector loaded next to them. */
+  quants: { quant: string; bits: number; size: number }[]
+  projector: number
 }
 export interface Leaderboard extends Omit<ScoreStatus, 'models'> {
   models: RankedModel[]

@@ -159,6 +159,7 @@ class Chart(BaseModel):
     """What someone shows on the leaderboard: a starting point, and what they changed about it."""
 
     base: Literal["top", "open", "none"] = "top"
+    fits: Literal["any", "gpu", "memory"] = "any"
     added: ModelIds = []
     removed: ModelIds = []
 
