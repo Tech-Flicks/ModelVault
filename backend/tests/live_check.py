@@ -111,7 +111,7 @@ def main() -> None:
     manager.resume(single)
     check("Xet download resumes", finish(single)["status"] == "completed", job(single)["error"] or "")
 
-    library.delete(f"{REPO}/{SINGLE}")
+    library.delete([f"{REPO}/{SINGLE}"])
     db.set_setting("engine", "http")
     (plain,) = manager.add(REPO, "main", [SINGLE], None, "check")
     done = finish(plain)
