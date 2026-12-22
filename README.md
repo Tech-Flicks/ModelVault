@@ -88,6 +88,8 @@ Scores belong to the original model, not to a particular quant. Their list has n
 
 If you have memory to spare, add `HF_XET_HIGH_PERFORMANCE: "1"` to the service's environment to let Xet use more of the connection.
 
+ModelVault keeps Xet's download buffer at about 1 GB for one download and 1.5 GB in total. If downloads are slower than your connection and disk allow, raise `HF_XET_RECONSTRUCTION_DOWNLOAD_BUFFER_SIZE` (`1gb`) and `HF_XET_RECONSTRUCTION_DOWNLOAD_BUFFER_LIMIT` (`1500mb`) the same way.
+
 ## Sharing outside your network
 
 Put ModelVault behind a reverse proxy with HTTPS and set `PUBLIC_URL` to its address. Set `FORWARDED_ALLOW_IPS` to the proxy's IP so logins are marked secure and rate limits see the real visitor. Switch off response buffering in the proxy, since the files are large.

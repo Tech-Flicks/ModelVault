@@ -17,6 +17,13 @@ ARG VERSION=dev
 ENV MODELVAULT_VERSION=$VERSION PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
     HOME=/data HF_HOME=/data/huggingface HF_HUB_DISABLE_TELEMETRY=1 \
     MODELS_DIR=/models DATA_DIR=/data STATIC_DIR=/app/static
+# hf_xet sizes its download buffer from the server's RAM: 5 GB for one download on a 64 GB server.
+# About 1 GB was as fast in tests.
+ENV HF_XET_RECONSTRUCTION_DOWNLOAD_BUFFER_SIZE=1gb \
+    HF_XET_RECONSTRUCTION_DOWNLOAD_BUFFER_PERFILE_SIZE=256mb \
+    HF_XET_RECONSTRUCTION_DOWNLOAD_BUFFER_LIMIT=1500mb
+# A fixed threshold makes glibc return large buffers to the system as soon as they are freed.
+ENV MALLOC_MMAP_THRESHOLD_=1048576
 # Unraid shows this image next to the container.
 LABEL net.unraid.docker.icon="https://raw.githubusercontent.com/Tech-Flicks/ModelVault/main/frontend/public/icon.png"
 VOLUME ["/models", "/data"]
