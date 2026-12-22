@@ -152,7 +152,11 @@ def find(q: str, author: str, task: str, size: str, limit: int, ttl: float = 300
     params = [("filter", "gguf"), ("sort", "downloads"), ("limit", str(limit))]
     params += [(k, v) for k, v in (("search", q), ("author", author), ("pipeline_tag", task), ("num_parameters", size)) if v]
     params += [("expand", f) for f in LIST_FIELDS]
-    return _cached(f"find:{params}", ttl, lambda: [_summary(m) for m in get("/api/models", params).json()])
+
+    def load():
+        return [_summary(m) for m in get("/api/models", params).json()]
+
+    return _cached(f"find:{params}", ttl, load) if ttl else load()
 
 
 def quantizations_of(repo: str) -> list[dict]:
