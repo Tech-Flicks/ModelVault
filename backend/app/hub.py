@@ -171,37 +171,37 @@ def quantizations_of(repo: str) -> list[dict]:
     return _cached(f"quantized:{repo}", 300, load)
 
 
-def model(repo: str, revision: str = "main") -> dict:
+def read_model(repo: str, revision: str = "main") -> dict:
     check_repo(repo)
+    path = f"/api/models/{repo}"
+    if revision != "main":
+        path += f"/revision/{quote(revision, safe='')}"
+    data = get(path, {"blobs": "true"}).json()
+    out = _summary(data)
+    files = [
+        {
+            "path": s["rfilename"],
+            "size": s.get("size") or (s.get("lfs") or {}).get("size") or 0,
+            "sha256": (s.get("lfs") or {}).get("sha256"),
+        }
+        for s in data.get("siblings") or []
+        if safe_path(s["rfilename"])
+    ]
+    variants, companions = quants.group(files)
+    table = quants.pair_tables(variants, companions)
+    out.update(
+        sha=data.get("sha"),
+        tags=[t for t in data.get("tags") or [] if ":" not in t][:20],
+        variants=variants,
+        companions=companions,
+        default_companions=quants.default_companions(companions) + ([table] if table else []),
+        url=f"{config.HF_ENDPOINT}/{repo}",
+    )
+    return out
 
-    def load():
-        path = f"/api/models/{repo}"
-        if revision != "main":
-            path += f"/revision/{quote(revision, safe='')}"
-        data = get(path, {"blobs": "true"}).json()
-        out = _summary(data)
-        files = [
-            {
-                "path": s["rfilename"],
-                "size": s.get("size") or (s.get("lfs") or {}).get("size") or 0,
-                "sha256": (s.get("lfs") or {}).get("sha256"),
-            }
-            for s in data.get("siblings") or []
-            if safe_path(s["rfilename"])
-        ]
-        variants, companions = quants.group(files)
-        table = quants.pair_tables(variants, companions)
-        out.update(
-            sha=data.get("sha"),
-            tags=[t for t in data.get("tags") or [] if ":" not in t][:20],
-            variants=variants,
-            companions=companions,
-            default_companions=quants.default_companions(companions) + ([table] if table else []),
-            url=f"{config.HF_ENDPOINT}/{repo}",
-        )
-        return out
 
-    return _cached(f"model:{repo}@{revision}", 120, load)
+def model(repo: str, revision: str = "main") -> dict:
+    return _cached(f"model:{repo}@{revision}", 120, lambda: read_model(repo, revision))
 
 
 def safe_path(path: str) -> bool:

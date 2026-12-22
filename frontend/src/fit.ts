@@ -1,4 +1,4 @@
-import type { User, Variant } from './api'
+import type { RankedModel, User, Variant } from './api'
 
 export type Fit = 'gpu' | 'split' | 'none' | 'unknown'
 const GB = 1e9
@@ -23,9 +23,9 @@ export function fitLabel(f: Fit, prefs: User['prefs']): string {
 }
 
 /** The best quality that runs well, or a sensible middle when we know nothing about the machine. */
-export function recommend(variants: Variant[], prefs: User['prefs'], extra = 0): Variant | undefined {
+export function recommend<V extends Pick<Variant, 'quant' | 'bits' | 'size' | 'complete'>>(variants: V[], prefs: User['prefs'], extra = 0): V | undefined {
   const usable = variants.filter((v) => v.complete && (v.bits ?? 0) <= 8)
-  const fits = (v: Variant) => fit(v.size + extra, prefs)
+  const fits = (v: V) => fit(v.size + extra, prefs)
   const middle = ['Q4_K_M', 'UD-Q4_K_M', 'UD-Q4_K_XL', 'Q4_K_S', 'Q4_0']
     .map((q) => usable.find((v) => v.quant === q))
     .find(Boolean)
@@ -35,6 +35,16 @@ export function recommend(variants: Variant[], prefs: User['prefs'], extra = 0):
   // Sharing with system memory is slow, so go no bigger than a good 4-bit quant.
   if (middle && fits(middle) !== 'none') return middle
   return usable.filter((v) => fits(v) !== 'none').at(-1)
+}
+
+/**
+ * The quant of a ranked model to run on this machine. Below 4 bits a model can fall far short of its
+ * score, so on a ranking those do not count as fitting.
+ */
+export function bestFit(m: RankedModel, prefs: User['prefs']): { quant: string; size: number; fit: Fit } | null {
+  const good = m.quants.filter((q) => q.bits >= 4).map((q) => ({ ...q, complete: true }))
+  const best = recommend(good, prefs, m.projector)
+  return best ? { quant: best.quant, size: best.size, fit: fit(best.size + m.projector, prefs) } : null
 }
 
 export function quality(bits: number | null): string {

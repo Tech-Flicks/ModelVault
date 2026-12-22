@@ -38,6 +38,12 @@ def test_ranked_list_with_links(client, ranked):  # noqa: F811
     ]
     assert models[2]["setting"] == "High" and models[2]["others"] == [{"setting": "Low", "score": 20.2}]
     assert models[2]["logo_org"] == "qwen"
+    sizes = {n: len(d) for n, d in ranked.repos["Acme/Tiny-8B-GGUF"].items()}
+    assert models[2]["quants"] == [  # not the 16-bit one
+        {"quant": "Q4_K_M", "bits": 4, "size": sizes["Tiny-Q4_K_M.gguf"]},
+        {"quant": "Q8_0", "bits": 8, "size": sizes["Tiny-Q8_0.gguf"]},
+    ]
+    assert models[2]["projector"] == sizes["mmproj-F16.gguf"] and models[0]["quants"] == []
 
     # The answers are remembered, and only the ones that got old are asked for again.
     n = len(lookups(ranked))
@@ -53,6 +59,13 @@ def test_ranked_list_with_links(client, ranked):  # noqa: F811
     while leaderboard._scan_lock.locked() and time.time() < end:
         time.sleep(0.02)
     assert len(lookups(ranked)) == n + 1  # the model without a repository
+
+
+def test_sizes_are_added_to_older_answers(client, ranked):  # noqa: F811
+    client.put("/api/settings", json={"aa_api_key": "aa_good"})
+    old = {"google/9b mini": {"repo": "Other/Mini-9B-GGUF", "at": time.time()}}
+    (config.DATA_DIR / "leaderboard.json").write_text(json.dumps(old))
+    assert board(client)["models"][1]["quants"][0]["quant"] == "Q4_0"
 
 
 def test_no_link_when_the_top_score_is_another_repositorys(client, ranked):  # noqa: F811
@@ -84,11 +97,11 @@ def test_waits_after_hugging_face_refuses(client, ranked, monkeypatch):  # noqa:
 
 
 def test_chart_is_saved_next_to_other_preferences(client):
-    chart = {"base": "open", "added": ["openai/9 gpt"], "removed": ["alibaba/8b tiny"]}
+    chart = {"base": "open", "fits": "gpu", "added": ["openai/9 gpt"], "removed": ["alibaba/8b tiny"]}
     assert client.put("/api/auth/chart", json=chart).status_code == 200
     client.put("/api/auth/prefs", json={"vram_gb": 24, "ram_gb": 64})
     prefs = lambda: client.get("/api/auth/state").json()["user"]["prefs"]  # noqa: E731
     assert prefs() == {"vram_gb": 24, "ram_gb": 64, "chart": chart}
     client.put("/api/auth/chart", json={"base": "none"})
-    assert prefs() == {"vram_gb": 24, "ram_gb": 64, "chart": {"base": "none", "added": [], "removed": []}}
+    assert prefs() == {"vram_gb": 24, "ram_gb": 64, "chart": {"base": "none", "fits": "any", "added": [], "removed": []}}
     assert client.put("/api/auth/chart", json={"base": "all"}).status_code == 422
