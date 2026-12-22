@@ -37,7 +37,7 @@ export function Downloads() {
       <PageTitle title="Downloads">{speed > 0 && <span className="font-mono text-sm">{bytes(speed)}/s</span>}</PageTitle>
       {!jobs.length && (
         <Empty title="Nothing downloading">
-          Find a model in the <Link to="/" className="text-accent underline">store</Link>, pick a quant, and it shows up here.
+          Find a model in the <Link to="/" className="text-accent underline">Model Hub</Link>, pick a quant, and it shows up here.
         </Empty>
       )}
       <ul className="space-y-3">{open.map((j) => <Row key={j.id} job={j} act={act} move={() => setMoving(j)} />)}</ul>

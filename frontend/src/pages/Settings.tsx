@@ -46,7 +46,7 @@ function Machine({ user }: { user: User }) {
     }, 'Saved')
   }
   return (
-    <Section title="Your machine" about="The computer you run models on. The store uses this to show which quants fit.">
+    <Section title="Your machine" about="The computer you run models on. The Model Hub uses this to show which quants fit.">
       <form onSubmit={save} className="flex flex-wrap items-end gap-4">
         <div className="w-36"><Field label="GPU memory, GB"><input name="vram" type="number" min={0} max={4096} step="any" defaultValue={user.prefs.vram_gb || ''} placeholder="0" className="field" /></Field></div>
         <div className="w-36"><Field label="System RAM, GB"><input name="ram" type="number" min={0} max={16384} step="any" defaultValue={user.prefs.ram_gb || ''} placeholder="0" className="field" /></Field></div>
@@ -114,7 +114,7 @@ function ScoresKey({ config }: { config: Config }) {
       await queryClient.invalidateQueries()
     }, done)
   return (
-    <Section title="Intelligence scores" about="Optional. Shows Artificial Analysis scores and ranks in the store. Without a key, the store works as usual.">
+    <Section title="Intelligence scores" about="Optional. Shows Artificial Analysis scores and ranks in the Model Hub. Without a key, the Model Hub works as usual.">
       {config.aa_api_key_source && (
         <>
           <p className="mb-4 flex flex-wrap items-center gap-3 text-sm">

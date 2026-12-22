@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <!-- Shown in Unraid's Community Applications. It has to stay in the repository root. -->
 <CommunityApplications>
-  <Profile>Tech-Flicks makes ModelVault, a model store for your NAS: browse Hugging Face, pick a quant that fits your hardware, and keep the GGUF files in a normal share.</Profile>
+  <Profile>Tech-Flicks makes ModelVault, a model hub for your NAS: browse Hugging Face, pick a quant that fits your hardware, and keep the GGUF files in a normal share.</Profile>
   <Icon>https://raw.githubusercontent.com/Tech-Flicks/ModelVault/main/frontend/public/icon.png</Icon>
   <WebPage>https://github.com/Tech-Flicks/ModelVault</WebPage>
 </CommunityApplications>
