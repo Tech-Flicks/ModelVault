@@ -49,6 +49,8 @@ export interface User {
 /** What the leaderboard shows: a starting point, and what this person changed about it. */
 export interface Chart {
   base: 'top' | 'open' | 'none'
+  /** Limits the chart to what this person's machine can run. */
+  fits?: 'any' | 'gpu' | 'memory'
   added: string[]
   removed: string[]
 }
@@ -90,6 +92,9 @@ export interface RankedModel {
   others: { setting: string | null; score: number }[]
   /** The most downloaded GGUF repository, when one was found. */
   repo: string | null
+  /** Its complete quants of up to 8 bits, smallest first, and the projector loaded next to them. */
+  quants: { quant: string; bits: number; size: number }[]
+  projector: number
 }
 export interface Leaderboard extends Omit<ScoreStatus, 'models'> {
   models: RankedModel[]
@@ -154,6 +159,8 @@ export interface Job {
   username: string
   created_at: number
   finished_at: number | null
+  /** Set while the download is waiting for this time, in Unix seconds. */
+  start_at: number | null
   files: { path: string; size: number }[]
 }
 export interface LibraryItem {
@@ -176,6 +183,18 @@ export interface LibraryItem {
   can_verify: boolean
   info: { architecture?: string; name?: string; context_length?: number; params?: number; error?: string }
   check: { status: 'running' | 'ok' | 'bad' | 'error'; checked: number; total: number; bad: string[]; error?: string } | null
+}
+export interface DeletePlan {
+  frees: number
+  /** On disk under another name too, so deleting these models does not free it. */
+  stays: number
+  /** Share links that would stop working. */
+  links: number
+}
+export interface DeleteResult {
+  deleted: number
+  freed: number
+  failed: { name: string; error: string }[]
 }
 export interface Share {
   id: number
@@ -202,6 +221,9 @@ export interface Storage {
 
 const ACTIVE = ['queued', 'downloading', 'verifying']
 export const isActive = (j: Job) => ACTIVE.includes(j.status)
+export const isScheduled = (j: Job) => j.status === 'queued' && j.start_at !== null
+/** Running, or next in line. */
+export const isMoving = (j: Job) => isActive(j) && !isScheduled(j)
 
 export const useAuth = () => useQuery({ queryKey: ['auth'], queryFn: () => api<AuthState>('/auth/state') })
 export const useUser = () => useAuth().data!.user!
@@ -238,5 +260,5 @@ export const useDownloads = () =>
       }
       return jobs
     },
-    refetchInterval: (q) => (q.state.data?.some(isActive) ? 1000 : 8000),
+    refetchInterval: (q) => (q.state.data?.some(isMoving) ? 1000 : 8000),
   })

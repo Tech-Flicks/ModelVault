@@ -1,12 +1,13 @@
 import { useQuery } from '@tanstack/react-query'
 import DOMPurify from 'dompurify'
-import { ArrowDownToLine, Check, ExternalLink, Heart, Lock } from 'lucide-react'
+import { ArrowDownToLine, Check, Clock, ExternalLink, Heart, Lock } from 'lucide-react'
 import { marked } from 'marked'
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
-import { api, type Companion, isActive, type Model, type ModelSummary, queryClient, type Scores, useDownloads, useLibrary, useStorage, useUser, type Variant } from '../api'
+import { api, type Companion, isActive, isScheduled, type Model, type ModelSummary, queryClient, type Scores, useDownloads, useLibrary, useStorage, useUser, type Variant } from '../api'
 import { fit, fitLabel, memoryNeeded, quality, recommend } from '../fit'
-import { ago, bytes, context, count, params, score, task } from '../format'
+import { ago, bytes, clock, context, count, params, score, task } from '../format'
+import { StartLater } from '../later'
 import { Button, cx, Empty, Logo, Problem, ScoreCredit, Spinner, useAction } from '../ui'
 import { ModelCard } from './Store'
 
@@ -139,8 +140,8 @@ function QuantPicker({ model, rev, wanted }: { model: Model; rev: string; wanted
 
   const state = (v: Variant) => {
     if (library?.some((i) => i.key === `${model.id}/${v.key}` && i.complete && !i.downloading)) return 'saved'
-    if (jobs?.some((j) => j.repo === model.id && (isActive(j) || j.status === 'paused') && j.files[0].path === v.files[0].path)) return 'busy'
-    return null
+    const job = jobs?.find((j) => j.repo === model.id && (isActive(j) || j.status === 'paused') && j.files[0].path === v.files[0].path)
+    return job ? (isScheduled(job) ? 'scheduled' : 'busy') : null
   }
   const toggle = (set: Set<string>, key: string) => {
     const next = new Set(set)
@@ -162,12 +163,13 @@ function QuantPicker({ model, rev, wanted }: { model: Model; rev: string; wanted
   const usual = model.variants.filter((v) => (v.bits ?? 0) <= 8)
   const scale = Math.max(...(usual.length ? usual : model.variants).map((v) => memoryNeeded(v.size + projector)), 1) * 1.05
 
-  const start = () =>
+  const [later, setLater] = useState(false)
+  const start = (start_at?: number) =>
     run(async () => {
-      await api('/downloads', 'POST', { repo: model.id, revision: rev, variants: [...picked], companions: [...extras] })
+      await api('/downloads', 'POST', { repo: model.id, revision: rev, variants: [...picked], companions: [...extras], start_at })
       queryClient.invalidateQueries({ queryKey: ['downloads'] })
       navigate('/downloads')
-    }, 'Added to downloads')
+    }, start_at ? `Starts ${clock(start_at)}` : 'Added to downloads')
 
   return (
     <section className="mt-8" aria-labelledby="quants">
@@ -224,6 +226,8 @@ function QuantPicker({ model, rev, wanted }: { model: Model; rev: string; wanted
                       <span className="text-accent inline-flex items-center gap-1 font-medium"><Check size={14} />In your library</span>
                     ) : has === 'busy' ? (
                       <span className="font-medium">Downloading</span>
+                    ) : has === 'scheduled' ? (
+                      <span className="font-medium">Scheduled</span>
                     ) : (
                       <span className={f === 'none' ? 'text-bad' : f === 'split' ? 'text-warn' : 'text-muted'}>{fitLabel(f, prefs)}</span>
                     )}
@@ -282,9 +286,13 @@ function QuantPicker({ model, rev, wanted }: { model: Model; rev: string; wanted
               <span className="text-muted">Select at least one quant.</span>
             )}
           </p>
-          <Button look="primary" busy={busy} disabled={!chosen.length} icon={<ArrowDownToLine size={16} />} onClick={start}>
-            Download to NAS
-          </Button>
+          <div className="ml-auto flex gap-3">
+            <Button disabled={busy || !chosen.length} icon={<Clock size={16} />} onClick={() => setLater(true)}>Start later</Button>
+            <Button look="primary" busy={busy} disabled={!chosen.length} icon={<ArrowDownToLine size={16} />} onClick={() => start()}>
+              Download to NAS
+            </Button>
+          </div>
+          {later && <StartLater busy={busy} onClose={() => setLater(false)} onPick={start} />}
         </div>
       </div>
     </section>

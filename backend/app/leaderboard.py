@@ -1,4 +1,4 @@
-"""The ranked list behind the leaderboard, and which of its models have a GGUF repository.
+"""The ranked list behind the leaderboard, which of its models have a GGUF repository, and in what sizes.
 
 Artificial Analysis does not say what can be downloaded, so each model is looked up on Hugging Face.
 That happens in the background, best models first and slowly enough to stay under the rate limit. The
@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from fastapi import HTTPException
 
-from . import config, scores
+from . import config, hub, scores
 
 log = logging.getLogger(__name__)
 
@@ -22,7 +22,7 @@ FOUND_AGE = 7 * 86400
 MISSING_AGE = 86400  # GGUF versions often appear within days of a release
 FAST = 40  # looked up without pausing, so the first chart has its links quickly
 BATCH = 8
-PAUSE = 8.0  # seconds between later batches. Hugging Face allows 500 requests in 5 minutes without a token.
+PAUSE = 12.0  # seconds between later batches. Hugging Face allows 500 requests in 5 minutes without a token.
 RETRY = 600
 
 _scan_lock = threading.Lock()
@@ -49,8 +49,9 @@ def _file():
 def _read() -> dict:
     try:
         saved = json.loads(_file().read_text())
-        return saved if isinstance(saved, dict) else {}
-    except (OSError, ValueError):
+        # An entry without quants was saved before ModelVault looked at sizes, so it is looked up again.
+        return {k: e for k, e in saved.items() if not e["repo"] or "quants" in e}
+    except (OSError, ValueError, AttributeError, KeyError, TypeError):
         return {}
 
 
@@ -67,12 +68,28 @@ def _due(index: dict, known: dict) -> list[dict]:
     return new + old
 
 
+def _sizes(repo: str) -> dict:
+    """What decides whether a model fits: its usable quants, smallest first, and the projector loaded next to them."""
+    try:
+        m = hub.read_model(repo)
+    except HTTPException as e:
+        if e.status_code != 404:
+            raise
+        return {"quants": [], "projector": 0}  # listed, but not open to this token
+    return {
+        "quants": [{"quant": v["quant"], "bits": v["bits"], "size": v["size"]}
+                   for v in m["variants"] if v["complete"] and v["bits"] and v["bits"] <= 8],
+        "projector": sum(c["size"] for c in m["companions"] if c["kind"] == "vision" and c["key"] in m["default_companions"]),
+    }
+
+
 def _scan(index: dict, file) -> None:
     global _retry_at
 
     def look(group: dict) -> tuple[str, dict]:
         found = scores.top_repo(index, group, best_run=True)
-        return _id(group), {"repo": found["id"] if found else None, "at": time.time()}
+        sizes = _sizes(found["id"]) if found else {}
+        return _id(group), {"repo": found["id"] if found else None, "at": time.time(), **sizes}
 
     try:
         known = _read()  # again, because an earlier scan may have just finished
@@ -108,6 +125,7 @@ def view() -> dict:
     models = []
     for g in index["ranked"]:
         top = g["runs"][0]
+        entry = known.get(_id(g)) or {}
         models.append({
             "id": _id(g),
             "name": g["name"],
@@ -120,7 +138,9 @@ def view() -> dict:
             "setting": top["setting"],
             "slug": top["slug"],
             "others": [{"setting": r["setting"], "score": r["score"]} for r in g["runs"][1:]],
-            "repo": (known.get(_id(g)) or {}).get("repo"),
+            "repo": entry.get("repo"),
+            "quants": entry.get("quants", []),
+            "projector": entry.get("projector", 0),
         })
     # Only models without any answer count. Refreshing old answers is nothing to wait for.
     unchecked = sum(_id(g) not in known for g in due)

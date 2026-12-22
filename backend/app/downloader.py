@@ -33,6 +33,7 @@ log = logging.getLogger("modelvault.downloads")
 CHUNK = 8 * 1024 * 1024  # also the most each connection has to repeat after a pause or restart
 RESERVE = 1024**3  # never fill the volume to the last byte
 RETRIES = 6
+MAX_WAIT = 30 * 86400  # how far ahead a download can be scheduled
 ACTIVE = ("queued", "downloading", "verifying", "paused")
 
 
@@ -269,14 +270,14 @@ class Manager:
                 running = list(self.tasks)
                 job = db.one(
                     f"SELECT * FROM jobs WHERE status = 'queued' AND id NOT IN ({','.join('?' * len(running))})"
-                    " ORDER BY id LIMIT 1",
-                    running,
+                    " AND (start_at IS NULL OR start_at <= ?) ORDER BY id LIMIT 1",
+                    (*running, time.time()),
                 )
                 if not job:
                     return
                 task = Task(job)
                 self.tasks[job["id"]] = task
-                self._set(job["id"], status="downloading", error=None)
+                self._set(job["id"], status="downloading", error=None, start_at=None)
                 threading.Thread(target=self._run, args=(task,), name=f"job-{job['id']}", daemon=True).start()
 
     @staticmethod
@@ -285,7 +286,10 @@ class Manager:
 
     # Queue operations ----------------------------------------------------------------------------
 
-    def add(self, repo: str, revision: str, keys: list[str], companions: list[str] | None, username: str) -> list[int]:
+    def add(
+        self, repo: str, revision: str, keys: list[str], companions: list[str] | None, username: str, start_at: float | None = None
+    ) -> list[int]:
+        check_start(start_at)
         info = hub.model(repo, revision)
         if not info["variants"]:
             raise HTTPException(422, "This repository has no GGUF files to download.")
@@ -340,11 +344,11 @@ class Manager:
                 if files[0]["path"] in busy:
                     continue
                 cur = conn.execute(
-                    "INSERT INTO jobs (repo, revision, label, logo_org, files, status, total_bytes, username, created_at)"
-                    " VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?)",
+                    "INSERT INTO jobs (repo, revision, label, logo_org, files, status, total_bytes, username, created_at, start_at)"
+                    " VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?)",
                     # Pin the commit so every shard comes from the same upload.
                     (repo, info["sha"] or revision, label, info["logo_org"], json.dumps(files),
-                     sum(f["size"] for f in files), username, time.time()),
+                     sum(f["size"] for f in files), username, time.time(), start_at),
                 )
                 ids.append(cur.lastrowid)
         if not ids:
@@ -382,13 +386,24 @@ class Manager:
     def pause(self, job_id: int) -> None:
         with self.lock:
             if self._job(job_id)["status"] in ("queued", "downloading", "verifying"):
-                self._set(job_id, status="paused")
+                self._set(job_id, status="paused", start_at=None)
                 self._halt(job_id)
 
     def resume(self, job_id: int) -> None:
         with self.lock:
-            if self._job(job_id)["status"] in ("paused", "failed", "cancelled"):
-                self._set(job_id, status="queued", error=None, finished_at=None)
+            # A queued job can be waiting for its start time. Resuming it starts it now.
+            if self._job(job_id)["status"] in ("queued", "paused", "failed", "cancelled"):
+                self._set(job_id, status="queued", error=None, finished_at=None, start_at=None)
+        self.wake.set()
+
+    def schedule(self, job_id: int, start_at: float) -> None:
+        """Hold an unfinished download until a set time. What it already has stays on disk."""
+        check_start(start_at)
+        with self.lock:
+            if self._job(job_id)["status"] not in ACTIVE:
+                raise HTTPException(409, "This download is no longer waiting or running.")
+            self._set(job_id, status="queued", start_at=start_at)
+            self._halt(job_id)
         self.wake.set()
 
     def cancel(self, job_id: int) -> None:
@@ -425,6 +440,8 @@ class Manager:
             with self.lock:
                 task = self.tasks.get(job["id"])
             job["speed"] = 0
+            if job["start_at"] and job["start_at"] <= time.time():
+                job["start_at"] = None  # due, so it only waits for a free slot
             if task and job["status"] in ("downloading", "verifying"):
                 job.update(done_bytes=task.done_bytes, speed=task.speed(), file=task.file, engine=task.engine)
                 if job["status"] == "verifying":
@@ -744,6 +761,11 @@ def links_work() -> bool:
                 p.unlink(missing_ok=True)
             except OSError:
                 pass
+
+
+def check_start(start_at: float | None) -> None:
+    if start_at and start_at > time.time() + MAX_WAIT:
+        raise HTTPException(422, "Choose a start time within the next 30 days.")
 
 
 def runs(indexes: list[int]) -> list[tuple[int, int]]:

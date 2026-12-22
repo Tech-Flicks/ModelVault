@@ -3,12 +3,13 @@ import { ArrowDownToLine, ChartColumn, Search, SlidersHorizontal, Table2 } from 
 import { type CSSProperties, type ReactNode, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { api, type AuthState, type Chart, queryClient, type RankedModel, useLeaderboard, useUser } from '../api'
-import { ago, score } from '../format'
+import { bestFit, fitLabel } from '../fit'
+import { ago, bytes, score } from '../format'
 import { inkOn, makerColor } from '../makers'
 import { Button, cx, Dialog, Empty, Logo, PageTitle, Problem, ScoreCredit, Spinner, useToast } from '../ui'
 
 const TOP = 30
-const DEFAULT: Chart = { base: 'top', added: [], removed: [] }
+const DEFAULT: Chart = { base: 'top', fits: 'any', added: [], removed: [] }
 const BASES = [
   ['top', `Top ${TOP}`],
   ['open', `Top ${TOP} to download`],
@@ -16,6 +17,14 @@ const BASES = [
 ] as const
 
 const fullName = (m: RankedModel) => (m.setting ? `${m.name} (${m.setting})` : m.name)
+
+/** Which models this person's machine runs, and with which quant. Null until they enter its memory. */
+type Fits = Map<string, NonNullable<ReturnType<typeof bestFit>>> | null
+
+const modelLink = (m: RankedModel, fits: Fits) => {
+  const best = fits?.get(m.id)
+  return `/m/${m.repo}${best ? `?quant=${encodeURIComponent(best.quant)}` : ''}`
+}
 
 function baseIds(base: Chart['base'], models: RankedModel[]): Set<string> {
   const from = base === 'top' ? models : base === 'open' ? models.filter((m) => m.repo) : []
@@ -72,9 +81,26 @@ export function Leaderboard() {
   const [url, setUrl] = useSearchParams()
   const [picking, setPicking] = useState(false)
   const table = url.get('view') === 'table'
+  const { prefs } = user
   const models = data?.models ?? []
-  const ids = useMemo(() => shownIds(chart, models), [chart, models])
-  const shown = models.filter((m) => ids.has(m.id))
+  const fits = useMemo<Fits>(() => {
+    if (!prefs.vram_gb && !prefs.ram_gb) return null
+    return new Map(
+      models.flatMap((m) => {
+        const best = bestFit(m, prefs)
+        return best && best.fit !== 'none' ? [[m.id, best] as const] : []
+      }),
+    )
+  }, [models, prefs.vram_gb, prefs.ram_gb])
+  // A saved limit is ignored while the memory it needs is not known.
+  const limit = !fits ? 'any' : chart.fits === 'gpu' && !prefs.vram_gb ? 'memory' : (chart.fits ?? 'any')
+  // Everything below works on the models that pass the limit, so the top 30 becomes the top 30 that fit.
+  const pool = useMemo(
+    () => (limit === 'any' ? models : models.filter((m) => (limit === 'gpu' ? fits!.get(m.id)?.fit === 'gpu' : fits!.has(m.id)))),
+    [models, fits, limit],
+  )
+  const ids = useMemo(() => shownIds(chart, pool), [chart, pool])
+  const shown = pool.filter((m) => ids.has(m.id))
 
   if (!data) return error ? <Problem error={error} retry={refetch} /> : <Spinner />
   if (!data.enabled) {
@@ -105,8 +131,22 @@ export function Leaderboard() {
     <>
       <PageTitle title="Leaderboard">
         <Button icon={<SlidersHorizontal size={16} />} onClick={() => setPicking(true)}>
-          {shown.length} of {models.length} models
+          {shown.length} of {pool.length} models
         </Button>
+        {fits ? (
+          <select
+            aria-label="Hardware"
+            value={limit}
+            onChange={(e) => change({ ...chart, fits: e.target.value as Chart['fits'] })}
+            className={cx('bg-surface h-9 rounded-md border px-2.5 text-sm font-medium', limit === 'any' ? 'border-line' : 'border-accent text-accent')}
+          >
+            <option value="any">Any hardware</option>
+            {!!prefs.vram_gb && <option value="gpu">Fits my {prefs.vram_gb} GB GPU</option>}
+            {!!prefs.ram_gb && <option value="memory">{prefs.vram_gb ? 'Fits my GPU and RAM, slower' : `Runs from my ${prefs.ram_gb} GB RAM`}</option>}
+          </select>
+        ) : (
+          <Link to="/settings" className="text-accent text-sm font-medium underline">Add your GPU to see what fits</Link>
+        )}
         <div className="border-line bg-surface flex rounded-md border p-0.5" role="group" aria-label="View">
           {([['', 'Chart', ChartColumn], ['table', 'Table', Table2]] as const).map(([view, label, Icon]) => (
             <button
@@ -139,27 +179,33 @@ export function Leaderboard() {
               : `Hugging Face could not be asked about ${data.unchecked} models. ModelVault tries again within 10 minutes of a visit.`}
           </p>
         )}
+        {limit !== 'any' && (
+          <p className="text-muted mt-1 text-sm">
+            Only models that fit with a quant of 4 bits or more. <Link to="/settings" className="text-accent underline">Change your hardware</Link>
+          </p>
+        )}
         {data.error && <p className="text-warn mt-1 text-sm">These scores may be old, because the last update failed. {data.error}</p>}
 
         {!shown.length ? (
           <div className="mt-6">
-            <Empty title="No models on the chart">
-              <Button className="mt-3" onClick={() => setPicking(true)}>Choose models</Button>
+            <Empty title={pool.length ? 'No models on the chart' : data.checking ? 'No fitting models found yet' : 'No ranked models fit'}>
+              {!pool.length && (data.checking ? 'ModelVault is still looking them up. ' : 'Try a different hardware setting. ')}
+              {pool.length > 0 && <Button className="mt-3" onClick={() => setPicking(true)}>Choose models</Button>}
             </Empty>
           </div>
         ) : table ? (
-          <Table models={shown} />
+          <Table models={shown} fits={fits} />
         ) : (
           <>
-            <Columns models={shown} />
-            <Rows models={shown} />
+            <Columns models={shown} fits={fits} />
+            <Rows models={shown} fits={fits} />
           </>
         )}
       </section>
       <p className="text-muted mt-4 text-xs">
         Scores are for the original model. Smaller quants can perform worse. Downloads open the most downloaded GGUF version.
       </p>
-      {picking && <Picker models={models} chart={chart} shown={ids} change={change} onClose={() => setPicking(false)} />}
+      {picking && <Picker models={pool} limited={limit !== 'any'} chart={chart} shown={ids} change={change} onClose={() => setPicking(false)} />}
     </>
   )
 }
@@ -176,16 +222,16 @@ const barColors = (m: RankedModel) => {
 const BAR = 'bg-(--bar) text-(--on-bar) dark:bg-(--bar-dark) dark:text-(--on-bar-dark)'
 
 /** A link when the model can be downloaded. Otherwise it can still be focused, to read its details. */
-function Mark({ model: m, children, ...rest }: { model: RankedModel; children: ReactNode; className: string; style?: CSSProperties }) {
+function Mark({ model: m, fits, children, ...rest }: { model: RankedModel; fits: Fits; children: ReactNode; className: string; style?: CSSProperties }) {
   const label = `Number ${m.rank}, ${fullName(m)} by ${m.creator}, score ${score(m.score)}`
   return m.repo ? (
-    <Link to={`/m/${m.repo}`} aria-label={`${label}. Open ${m.repo}`} {...rest}>{children}</Link>
+    <Link to={modelLink(m, fits)} aria-label={`${label}. Open ${m.repo}`} {...rest}>{children}</Link>
   ) : (
     <div role="img" tabIndex={0} aria-label={label} {...rest}>{children}</div>
   )
 }
 
-function Columns({ models }: { models: RankedModel[] }) {
+function Columns({ models, fits }: { models: RankedModel[]; fits: Fits }) {
   const frame = useRef<HTMLDivElement>(null)
   const [tip, setTip] = useState<{ model: RankedModel; x: number; y: number } | null>(null)
   const step = Math.max(...models.map((m) => m.score)) > 50 ? 20 : 10
@@ -222,7 +268,7 @@ function Columns({ models }: { models: RankedModel[] }) {
                 onFocus={(e) => point(m, e.currentTarget)}
                 onBlur={() => setTip(null)}
               >
-                <Mark model={m} className="group block rounded-md" style={barColors(m)}>
+                <Mark model={m} fits={fits} className="group block rounded-md" style={barColors(m)}>
                   <div className="flex flex-col items-center justify-end" style={{ height: PLOT }}>
                     <span className="mb-1 text-sm font-semibold">{score(m.score)}</span>
                     <div
@@ -255,14 +301,16 @@ function Columns({ models }: { models: RankedModel[] }) {
           className="panel pointer-events-none absolute z-10 w-64 -translate-x-1/2 -translate-y-full p-3.5 text-sm shadow-lg"
           style={{ left: tip.x, top: tip.y }}
         >
-          <Details model={tip.model} />
+          <Details model={tip.model} fits={fits} />
         </div>
       )}
     </div>
   )
 }
 
-function Details({ model: m }: { model: RankedModel }) {
+function Details({ model: m, fits }: { model: RankedModel; fits: Fits }) {
+  const { prefs } = useUser()
+  const best = fits?.get(m.id)
   const facts: [string, string][] = [['Rank', `#${m.rank}`]]
   if (m.coding != null) facts.push(['Coding', score(m.coding)])
   if (m.agentic != null) facts.push(['Agentic', score(m.agentic)])
@@ -285,6 +333,15 @@ function Details({ model: m }: { model: RankedModel }) {
           </div>
         ))}
       </dl>
+      {m.repo && fits && m.quants.length > 0 && (
+        <p className="border-line mt-2.5 border-t pt-2.5 text-xs">
+          {best ? (
+            <><span className="font-mono font-semibold">{best.quant}</span>, {bytes(best.size)}. {fitLabel(best.fit, prefs)}</>
+          ) : (
+            'Too big for your hardware at 4 bits or more'
+          )}
+        </p>
+      )}
       {m.repo && (
         <p className="text-accent mt-2.5 flex items-start gap-1.5 text-xs font-medium">
           <ArrowDownToLine size={13} className="mt-px shrink-0" /> <span className="min-w-0 break-words">{m.repo}</span>
@@ -295,18 +352,19 @@ function Details({ model: m }: { model: RankedModel }) {
 }
 
 /** The same chart on its side, for screens too narrow for a column per model. */
-function Rows({ models }: { models: RankedModel[] }) {
+function Rows({ models, fits }: { models: RankedModel[]; fits: Fits }) {
   const top = Math.max(1, ...models.map((m) => m.score))
   return (
     <ol className="mt-5 space-y-1 @3xl:hidden">
       {models.map((m) => (
         <li key={m.id}>
-          <Mark model={m} className="flex items-center gap-3 rounded-md py-1.5" style={barColors(m)}>
+          <Mark model={m} fits={fits} className="flex items-center gap-3 rounded-md py-1.5" style={barColors(m)}>
             <Logo org={m.logo_org} size={30} />
             <div className="min-w-0 grow">
               <div className="flex items-center gap-1.5 text-sm">
                 <span className={cx('truncate', m.repo && 'text-accent font-medium')}>{fullName(m)}</span>
                 {m.repo && <ArrowDownToLine size={13} className="text-accent shrink-0" />}
+                {fits?.has(m.id) && <span className="text-muted ml-auto shrink-0 pl-1 font-mono text-xs">{fits.get(m.id)!.quant}</span>}
               </div>
               <div className="mt-1 flex items-center gap-2">
                 <div className="grow">
@@ -322,7 +380,7 @@ function Rows({ models }: { models: RankedModel[] }) {
   )
 }
 
-function Table({ models }: { models: RankedModel[] }) {
+function Table({ models, fits }: { models: RankedModel[]; fits: Fits }) {
   const coding = models.some((m) => m.coding != null)
   const agentic = models.some((m) => m.agentic != null)
   const number = (n: number | null) => <td className="px-3 py-2 text-right tabular-nums">{n == null ? '–' : score(n)}</td>
@@ -336,6 +394,7 @@ function Table({ models }: { models: RankedModel[] }) {
             <th className="px-3 py-2 text-right font-medium">Index</th>
             {coding && <th className="px-3 py-2 text-right font-medium">Coding</th>}
             {agentic && <th className="px-3 py-2 text-right font-medium">Agentic</th>}
+            {fits && <th className="px-3 py-2 text-left font-medium">Best for you</th>}
             <th className="py-2 pl-3 text-left font-medium">Download</th>
           </tr>
         </thead>
@@ -352,7 +411,14 @@ function Table({ models }: { models: RankedModel[] }) {
               <td className="px-3 py-2 text-right font-semibold tabular-nums">{score(m.score)}</td>
               {coding && number(m.coding)}
               {agentic && number(m.agentic)}
-              <td className="py-2 pl-3">{m.repo && <Link to={`/m/${m.repo}`} className="text-accent underline">{m.repo}</Link>}</td>
+              {fits && (
+                <td className="px-3 py-2 whitespace-nowrap">
+                  {fits.has(m.id) && (
+                    <><span className="font-mono text-xs font-semibold">{fits.get(m.id)!.quant}</span> <span className="text-muted">{bytes(fits.get(m.id)!.size)}</span></>
+                  )}
+                </td>
+              )}
+              <td className="py-2 pl-3">{m.repo && <Link to={modelLink(m, fits)} className="text-accent underline">{m.repo}</Link>}</td>
             </tr>
           ))}
         </tbody>
@@ -363,8 +429,9 @@ function Table({ models }: { models: RankedModel[] }) {
 
 // Choosing models ---------------------------------------------------------------------------------
 
-function Picker({ models, chart, shown, change, onClose }: {
+function Picker({ models, limited, chart, shown, change, onClose }: {
   models: RankedModel[]
+  limited: boolean
   chart: Chart
   shown: Set<string>
   change: (next: Chart) => void
@@ -392,7 +459,7 @@ function Picker({ models, chart, shown, change, onClose }: {
             key={base}
             on={chart.base === base && untouched}
             onClick={() => {
-              const next = { base, added: [], removed: [] }
+              const next = { ...chart, base, added: [], removed: [] }
               change(next)
               setKept(shownIds(next, models))
             }}
@@ -450,6 +517,7 @@ function Picker({ models, chart, shown, change, onClose }: {
         {!list.length && <li className="text-muted px-2 py-10 text-center text-sm">No models match.</li>}
       </ul>
       <p className="text-muted mt-3 text-xs">
+        {limited && 'Only models that fit your hardware are listed. '}
         {shown.size} on the chart, saved to your account.
         {chart.base !== 'none' && ` New models that reach the top ${TOP} join by themselves. Ones you removed stay off.`}
       </p>

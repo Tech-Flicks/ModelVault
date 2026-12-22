@@ -1,0 +1,27 @@
+<?xml version="1.0"?>
+<!-- Unraid install form. Install steps are in README.md. Keep the variables in step with compose.yaml. -->
+<Container version="2">
+  <Name>ModelVault</Name>
+  <Repository>ghcr.io/tech-flicks/modelvault:latest</Repository>
+  <Registry>https://github.com/Tech-Flicks/ModelVault/pkgs/container/modelvault</Registry>
+  <Network>bridge</Network>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/Tech-Flicks/ModelVault/issues</Support>
+  <Project>https://github.com/Tech-Flicks/ModelVault</Project>
+  <Overview>A model store for your NAS. Browse Hugging Face, pick a quant, and the GGUF files land in a normal share that every computer on your network can read. Open the WebUI right after installing and create the admin account: until then, anyone who can reach the page can create it.</Overview>
+  <Category>AI: Downloaders:</Category>
+  <WebUI>http://[IP]:[PORT:8080]</WebUI>
+  <Icon>https://raw.githubusercontent.com/Tech-Flicks/ModelVault/main/frontend/public/icon.png</Icon>
+  <Config Name="Port" Target="8080" Default="8029" Mode="tcp" Description="Port for the web page. Change it if another container uses it." Type="Port" Display="always" Required="true" Mask="false">8029</Config>
+  <Config Name="Models" Target="/models" Default="/mnt/user/models" Mode="rw" Description="Share where the models should appear." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/models</Config>
+  <Config Name="Data" Target="/data" Default="/mnt/user/appdata/modelvault/data" Mode="rw" Description="Accounts, settings and the download queue. Keep it on this server, not on a remote share." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/modelvault/data</Config>
+  <Config Name="PUID" Target="PUID" Default="99" Mode="" Description="Owner of new files. 99 is Unraid's nobody." Type="Variable" Display="always" Required="true" Mask="false">99</Config>
+  <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="Group of new files. 100 is Unraid's users." Type="Variable" Display="always" Required="true" Mask="false">100</Config>
+  <Config Name="UMASK" Target="UMASK" Default="002" Mode="" Description="Permissions of new files. 002 lets the group change them." Type="Variable" Display="advanced" Required="false" Mask="false">002</Config>
+  <Config Name="Hugging Face token" Target="HF_TOKEN" Default="" Mode="" Description="Optional. Raises rate limits and opens gated models you have access to. Can be set in the app instead." Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
+  <Config Name="Artificial Analysis key" Target="AA_API_KEY" Default="" Mode="" Description="Optional. Shows model scores and the leaderboard. Can be set in the app instead." Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
+  <Config Name="Public address" Target="PUBLIC_URL" Default="" Mode="" Description="Optional. Address to use in share links, such as https://models.example.com. Default is the address you have open." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="Admin username" Target="ADMIN_USERNAME" Default="" Mode="" Description="Optional. Set this and the password to create the first admin without the setup page." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="Admin password" Target="ADMIN_PASSWORD" Default="" Mode="" Description="Optional. Only used to create the first admin." Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
+</Container>

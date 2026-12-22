@@ -163,6 +163,7 @@ class Chart(BaseModel):
     """What someone shows on the leaderboard: a starting point, and what they changed about it."""
 
     base: Literal["top", "open", "none"] = "top"
+    fits: Literal["any", "gpu", "memory"] = "any"
     added: ModelIds = []
     removed: ModelIds = []
 
@@ -266,6 +267,12 @@ class NewDownload(BaseModel):
     revision: str = "main"
     variants: list[str] = Field(min_length=1, max_length=50)
     companions: list[str] | None = None  # None: whatever the model needs by default
+    # Unix time. The browser works it out, so the container's time zone does not matter. None: right away.
+    start_at: float | None = Field(None, gt=0, allow_inf_nan=False)
+
+
+class Schedule(BaseModel):
+    start_at: float = Field(gt=0, allow_inf_nan=False)
 
 
 @app.get("/api/downloads")
@@ -275,12 +282,18 @@ def downloads(_: dict = Depends(current_user)):
 
 @app.post("/api/downloads")
 def add_download(body: NewDownload, user: dict = Depends(current_user)):
-    return {"ids": manager.add(body.repo, body.revision, body.variants, body.companions, user["username"])}
+    return {"ids": manager.add(body.repo, body.revision, body.variants, body.companions, user["username"], body.start_at)}
 
 
 @app.post("/api/downloads/clear")
 def clear_downloads(_: dict = Depends(current_user)):
     manager.clear_finished()
+    return {"ok": True}
+
+
+@app.post("/api/downloads/{job_id}/schedule")
+def schedule_download(job_id: int, body: Schedule, _: dict = Depends(current_user)):
+    manager.schedule(job_id, body.start_at)
     return {"ok": True}
 
 
@@ -303,6 +316,10 @@ class Key(BaseModel):
     key: str = Field(max_length=2000)
 
 
+class Keys(BaseModel):
+    keys: list[Annotated[str, Field(max_length=2000)]] = Field(min_length=1, max_length=5000)
+
+
 @app.get("/api/library")
 def list_library(_: dict = Depends(current_user)):
     return library.items()
@@ -314,9 +331,13 @@ def storage(_: dict = Depends(current_user)):
 
 
 @app.post("/api/library/delete")
-def delete_model(body: Key, _: dict = Depends(admin_user)):
-    library.delete(body.key)
-    return {"ok": True}
+def delete_models(body: Keys, _: dict = Depends(admin_user)):
+    return library.delete(body.keys)
+
+
+@app.post("/api/library/delete/preview")
+def preview_delete(body: Keys, _: dict = Depends(admin_user)):
+    return library.preview_delete(body.keys)
 
 
 @app.post("/api/library/check")

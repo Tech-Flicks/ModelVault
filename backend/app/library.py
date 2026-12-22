@@ -9,6 +9,7 @@ import os
 import shutil
 import threading
 import time
+from collections import Counter
 
 from fastapi import HTTPException
 
@@ -56,12 +57,12 @@ def _header(f: dict, cache: dict) -> dict:
     return info
 
 
-def items() -> list[dict]:
+def items(folders: dict[str, list[dict]] | None = None) -> list[dict]:
     known = {r["path"]: r for r in db.all("SELECT * FROM files")}
     cache = {r["path"]: r for r in db.all("SELECT * FROM gguf_cache")}
     busy = manager.busy_paths()
     out = []
-    for folder, files in _scan().items():
+    for folder, files in (_scan() if folders is None else folders).items():
         variants, companions = quants.group(files)
         for v in variants:
             first = v["files"][0]
@@ -115,31 +116,96 @@ def file(path: str):
     raise HTTPException(404, "That file is no longer in the models folder.")
 
 
-def delete(key: str) -> None:
-    everything = items()
-    item = next((i for i in everything if i["key"] == key), None)
-    if not item:
-        raise HTTPException(404, "That model is no longer in the models folder.")
-    if item["downloading"]:
-        raise HTTPException(409, "This model is still downloading. Cancel the download first.")
-    doomed = [f["path"] for f in item["files"]]
-    siblings = [i for i in everything if i["folder"] == item["folder"] and i["key"] != key]
-    in_use = any(p.startswith(item["folder"] + "/") for p in manager.busy_paths())
-    if not siblings and not in_use:
-        doomed += [f["path"] for c in item["companions"] for f in c["files"]]
-    for rel in doomed:
-        path = config.MODELS_DIR / rel
-        path.unlink(missing_ok=True)
-        db.run("DELETE FROM files WHERE path = ?", (rel,))
-        db.run("DELETE FROM gguf_cache WHERE path = ?", (rel,))
-        for parent in path.parents:
-            if parent == config.MODELS_DIR:
-                break
-            try:
-                parent.rmdir()  # only removes empty folders
-            except OSError:
-                break
-    checks.pop(key, None)
+def _frees(paths: set[str], files: dict[str, dict]) -> int:
+    """Bytes the disk gets back once these paths are gone.
+
+    A file with several hard links goes away with its last name. That name may also be somewhere
+    ModelVault does not look, so only finding every one of them counts.
+    """
+    names = Counter(files[p]["inode"] for p in paths)
+    gone = {files[p]["inode"] if files[p]["links"] > 1 else p: files[p]["size"]
+            for p in paths if files[p]["links"] == 1 or names[files[p]["inode"]] >= files[p]["links"]}
+    return sum(gone.values())
+
+
+def _plan(keys: list[str]) -> tuple[dict[str, list[dict]], dict[str, set[str]], dict[str, dict]]:
+    """What deleting these models involves: (models by folder, companions to remove by folder, files by path)."""
+    folders = _scan()
+    everything = items(folders)
+    wanted = set(keys)
+    chosen: dict[str, list[dict]] = {}
+    for i in everything:
+        if i["key"] in wanted:
+            if i["downloading"]:
+                raise HTTPException(409, f"{i['name']} is still downloading. Cancel the download first.")
+            chosen.setdefault(i["folder"], []).append(i)
+    if len(wanted) != sum(map(len, chosen.values())):
+        raise HTTPException(404, "That model is no longer in the models folder." if len(wanted) == 1
+                            else "Some of these models are no longer in the models folder. Choose again.")
+    busy = manager.busy_paths()
+    companions = {}
+    for folder, models in chosen.items():
+        # Companions serve every model in the folder, so they go with the last one.
+        last = not any(i["folder"] == folder and i["key"] not in wanted for i in everything)
+        if last and not any(p.startswith(folder + "/") for p in busy):
+            companions[folder] = {f["path"] for c in models[0]["companions"] for f in c["files"]}
+    return chosen, companions, {f["path"]: f for files in folders.values() for f in files}
+
+
+def preview_delete(keys: list[str]) -> dict:
+    chosen, companions, files = _plan(keys)
+    doomed = {f["path"] for models in chosen.values() for i in models for f in i["files"]}.union(*companions.values())
+    links = db.all("SELECT files FROM shares WHERE expires_at IS NULL OR expires_at > ?", (time.time(),))
+    # Each file on disk once, however many of its names are going.
+    listed = {files[p]["inode"] if files[p]["links"] > 1 else p: files[p]["size"] for p in doomed}
+    frees = _frees(doomed, files)
+    return {
+        "frees": frees,
+        "stays": sum(listed.values()) - frees,
+        "links": sum(not doomed.isdisjoint(json.loads(s["files"])) for s in links),
+    }
+
+
+def _remove(rel: str) -> None:
+    path = config.MODELS_DIR / rel
+    path.unlink(missing_ok=True)
+    db.run("DELETE FROM files WHERE path = ?", (rel,))
+    db.run("DELETE FROM gguf_cache WHERE path = ?", (rel,))
+    for parent in path.parents:
+        if parent == config.MODELS_DIR:
+            break
+        try:
+            parent.rmdir()  # only removes empty folders
+        except OSError:
+            break
+
+
+def delete(keys: list[str]) -> dict:
+    """Delete models. Nothing happens if one cannot be chosen. One the NAS refuses does not stop the others."""
+    chosen, companions, files = _plan(keys)
+    removed, deleted, failed = set(), 0, []
+
+    def remove(paths, name) -> bool:
+        try:
+            for rel in paths:
+                _remove(rel)
+                removed.add(rel)
+            return True
+        except OSError as e:
+            reason = ("ModelVault may not delete files in this folder. Check its owner on the NAS against PUID and PGID."
+                      if isinstance(e, PermissionError) else e.strerror or str(e))
+            failed.append({"name": name, "error": reason})
+            return False
+
+    for folder, models in chosen.items():
+        done = [i for i in models if remove([f["path"] for f in i["files"]], i["name"])]
+        deleted += len(done)
+        for i in done:
+            checks.pop(i["key"], None)
+        if len(done) == len(models):
+            for rel in sorted(companions.get(folder, ())):
+                remove([rel], rel.split("/")[-1])
+    return {"deleted": deleted, "freed": _frees(removed, files), "failed": failed}
 
 
 def start_check(key: str) -> None:

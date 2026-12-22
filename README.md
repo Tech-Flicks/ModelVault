@@ -9,9 +9,11 @@ A model store for your NAS. Browse Hugging Face, pick a quant, and the GGUF file
 - **Quant picker**: enter your GPU and RAM once and see which quants fit, with a recommended one selected.
 - **Complete models**: every part of a split model, including a table that several quants share, plus the image projector a vision model needs.
 - **Fast, careful downloads**: Hugging Face's Xet protocol with a parallel HTTPS fallback. Pause, resume, survive restarts, limit the speed. Each file is checked against its published SHA-256 before it appears in your folder.
+- **Overnight downloads**: use **Start later** to queue big models for a set time, or move a running download to tonight. The time is the one on your own clock, whatever time zone the container uses. If the server is off at that moment, the download starts when it is back.
 - **Alerts** (optional): a message on Discord, ntfy or Unraid when a download finishes or fails, or when a model you own has a newer version.
 - **Share links**: send someone a download link with an optional password and expiry date. They need no account.
 - **Library**: also shows models you copied in yourself. Check files for damage, find models that were updated, and copy the command to run them in llama.cpp, Ollama or LM Studio.
+- **Storage cleanup**: see which models take the most space and delete several at once. It shows what you really get back, because quants can share a file.
 - **Accounts**: admins and members.
 
 ## Start
@@ -32,7 +34,20 @@ To update:
 docker compose pull && docker compose up -d
 ```
 
-**Unraid:** if you add the container by hand, switch the form to **Advanced View** and paste this into **Icon URL**:
+### Unraid
+
+Open the Unraid terminal and paste this. It adds a ready-filled form, and leaves an existing ModelVault form alone:
+
+```sh
+F=/boot/config/plugins/dockerMan/templates-user/my-ModelVault.xml
+[ -e "$F" ] && echo "You already have a ModelVault form" || curl -fsSL -o "$F" https://raw.githubusercontent.com/Tech-Flicks/ModelVault/main/unraid/modelvault.xml
+```
+
+1. Go to **Docker > Add Container** and choose **ModelVault** under **Template**.
+2. Check the port (`8029`) and the models share (`/mnt/user/models`). The tokens and other optional settings are under **Show more settings**.
+3. Click **Apply**, then open the WebUI from the container's icon and create the admin account right away.
+
+If you added the container by hand, you don't need the form. Edit the container and set `PUID` to `99` and `PGID` to `100`, Unraid's own file owner. Models downloaded under another owner keep it, so hand them over once with `chown -R 99:100 /mnt/user/models`. If the icon is missing, switch to **Advanced View** and paste this into **Icon URL**:
 
 ```
 https://raw.githubusercontent.com/Tech-Flicks/ModelVault/main/frontend/public/icon.png
@@ -88,7 +103,7 @@ Create a free key at [Artificial Analysis](https://artificialanalysis.ai/data-ap
 
 Scores belong to the original model, not to a particular quant. Their list has no Hugging Face names, so ModelVault matches maker and model name exactly and shows nothing when it is not sure. Fine-tunes and modified versions get no score. The free plan is for internal use with credit, so scores are only shown to signed-in people and never on share pages.
 
-The **Leaderboard** page ranks the whole list. Each person chooses which models their chart shows, and the choice is saved with their account. To know which models can be downloaded, ModelVault looks each one up on Hugging Face. This starts the first time someone opens the page, takes several minutes for the full list, and is kept: found models are looked up again after a week, the others after a day.
+The **Leaderboard** page ranks the whole list. Each person chooses which models their chart shows, and the choice is saved with their account. It can also be limited to models that fit the GPU and RAM entered under **Settings > Your machine**. A model counts as fitting when a quant of at least 4 bits does, because smaller ones can fall far short of the score. To know which models can be downloaded, ModelVault looks each one up on Hugging Face. This starts the first time someone opens the page, takes several minutes for the full list, and is kept: found models are looked up again after a week, the others after a day.
 
 ### Alerts
 

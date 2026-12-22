@@ -1,10 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowUpCircle, Download, Link2, ShieldCheck, Terminal, Trash2 } from 'lucide-react'
+import { ArrowUpCircle, Download, HardDrive, Link2, ShieldCheck, Terminal, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { api, type LibraryItem, queryClient, type Share, useLibrary, useStorage, useUser } from '../api'
 import { ago, bytes, context, params } from '../format'
 import { Button, CopyButton, cx, Dialog, Empty, Field, Logo, PageTitle, Problem, Spinner, useAction } from '../ui'
+import { DeleteDialog } from './Cleanup'
 import { shareUrl } from './Links'
 
 type Open = { kind: 'share' | 'run' | 'delete' | 'files'; item: LibraryItem } | null
@@ -12,6 +13,8 @@ interface Update { key: string; repo: string; remote_key: string; companions: st
 
 export function Library() {
   const { data: items, error, refetch } = useLibrary()
+  const admin = useUser().role === 'admin'
+  const navigate = useNavigate()
   const used = useStorage().data?.models
   const [open, setOpen] = useState<Open>(null)
   const [filter, setFilter] = useState('')
@@ -34,6 +37,7 @@ export function Library() {
         {items.length > 0 && (
           <>
             <input type="search" aria-label="Filter your models" placeholder="Filter" value={filter} onChange={(e) => setFilter(e.target.value)} className="field h-9 w-40" />
+            {admin && <Button icon={<HardDrive size={16} />} onClick={() => navigate('/library/cleanup')}>Free up space</Button>}
             <Button icon={<ArrowUpCircle size={16} />} busy={busy} onClick={checkUpdates}>Check for updates</Button>
           </>
         )}
@@ -56,7 +60,7 @@ export function Library() {
       )}
       {open?.kind === 'share' && <ShareDialog item={open.item} onClose={() => setOpen(null)} />}
       {open?.kind === 'run' && <RunDialog item={open.item} onClose={() => setOpen(null)} />}
-      {open?.kind === 'delete' && <DeleteDialog item={open.item} onClose={() => setOpen(null)} />}
+      {open?.kind === 'delete' && <DeleteDialog items={[open.item]} onClose={() => setOpen(null)} />}
       {open?.kind === 'files' && <FilesDialog item={open.item} onClose={() => setOpen(null)} />}
     </>
   )
@@ -213,26 +217,3 @@ const FilesDialog = ({ item, onClose }: { item: LibraryItem; onClose: () => void
     </ul>
   </Dialog>
 )
-
-function DeleteDialog({ item, onClose }: { item: LibraryItem; onClose: () => void }) {
-  const { busy, run } = useAction()
-  const remove = async () => {
-    const ok = await run(async () => {
-      await api('/library/delete', 'POST', { key: item.key })
-      queryClient.invalidateQueries({ queryKey: ['library'] })
-      queryClient.invalidateQueries({ queryKey: ['storage'] })
-    }, 'Model deleted')
-    if (ok) onClose()
-  }
-  return (
-    <Dialog title="Delete this model?" onClose={onClose}>
-      <p className="text-sm">
-        <b className="font-mono break-all">{item.name}</b> is removed from the NAS and {bytes(item.frees)} is freed.{item.frees < item.size && ' The part it shares with another quant stays.'} Links to it stop working.
-      </p>
-      <div className="mt-5 flex justify-end gap-2">
-        <Button onClick={onClose}>Keep it</Button>
-        <Button look="danger" busy={busy} icon={<Trash2 size={16} />} onClick={remove}>Delete model</Button>
-      </div>
-    </Dialog>
-  )
-}

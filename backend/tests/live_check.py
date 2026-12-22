@@ -85,6 +85,8 @@ def main() -> None:
     while (board := leaderboard.view())["checking"] and time.time() < end:
         time.sleep(0.2)
     check("the leaderboard links every open model", all(m["repo"] for m in board["models"]), [m["repo"] for m in board["models"]])
+    check("the leaderboard knows their sizes", all(any(q["bits"] == 4 and q["size"] > 1e9 for q in m["quants"]) for m in board["models"]),
+          [(len(m["quants"]), m["projector"]) for m in board["models"]])
     makers = ["Anthropic", "OpenAI", "Google", "Meta", "xAI", "Amazon", "NVIDIA", "Mistral", "DeepSeek", "Kimi", "MiniMax", "Z AI",
               "Tencent", "Thinking Machines", "Upstage", "Microsoft", "IBM", "Cohere", "Xiaomi"]
     missing = [m for m in makers if not hub.logo(leaderboard.logo_org(m))]
@@ -111,7 +113,7 @@ def main() -> None:
     manager.resume(single)
     check("Xet download resumes", finish(single)["status"] == "completed", job(single)["error"] or "")
 
-    library.delete(f"{REPO}/{SINGLE}")
+    library.delete([f"{REPO}/{SINGLE}"])
     db.set_setting("engine", "http")
     (plain,) = manager.add(REPO, "main", [SINGLE], None, "check")
     done = finish(plain)

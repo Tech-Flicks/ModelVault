@@ -1,7 +1,9 @@
-import { Pause, Play, RotateCw, Trash2, X } from 'lucide-react'
+import { Clock, Pause, Play, RotateCw, Trash2, X } from 'lucide-react'
+import { useState } from 'react'
 import { Link } from 'react-router'
-import { api, isActive, type Job, queryClient, useDownloads } from '../api'
-import { ago, bytes, duration } from '../format'
+import { api, isActive, isScheduled, type Job, queryClient, useDownloads } from '../api'
+import { ago, bytes, clock, duration } from '../format'
+import { StartLater } from '../later'
 import { Button, Empty, Logo, Meter, PageTitle, Problem, Spinner, useAction } from '../ui'
 
 const WORDS: Record<Job['status'], string> = {
@@ -16,10 +18,11 @@ const WORDS: Record<Job['status'], string> = {
 
 export function Downloads() {
   const { data: jobs, error, refetch } = useDownloads()
-  const { run } = useAction()
-  const act = (path: string, method = 'POST') =>
+  const { busy, run } = useAction()
+  const [moving, setMoving] = useState<Job | null>(null)
+  const act = (path: string, method = 'POST', body?: unknown) =>
     run(async () => {
-      await api(`/downloads${path}`, method)
+      await api(`/downloads${path}`, method, body)
       await queryClient.invalidateQueries({ queryKey: ['downloads'] })
     })
   if (error && !jobs) return <Problem error={error} retry={refetch} />
@@ -37,7 +40,15 @@ export function Downloads() {
           Find a model in the <Link to="/" className="text-accent underline">store</Link>, pick a quant, and it shows up here.
         </Empty>
       )}
-      <ul className="space-y-3">{open.map((j) => <Row key={j.id} job={j} act={act} />)}</ul>
+      <ul className="space-y-3">{open.map((j) => <Row key={j.id} job={j} act={act} move={() => setMoving(j)} />)}</ul>
+      {moving && (
+        <StartLater
+          start={moving.start_at}
+          busy={busy}
+          onClose={() => setMoving(null)}
+          onPick={async (start_at) => { if (await act(`/${moving.id}/schedule`, 'POST', { start_at })) setMoving(null) }}
+        />
+      )}
       {closed.length > 0 && (
         <section className={open.length ? 'mt-10' : ''}>
           <div className="mb-3 flex items-center">
@@ -76,7 +87,8 @@ function checkProgress(j: Job) {
   return [which, progress].filter(Boolean).join(' · ')
 }
 
-function Row({ job: j, act }: { job: Job; act: (path: string, method?: string) => void }) {
+function Row({ job: j, act, move }: { job: Job; act: (path: string, method?: string) => void; move: () => void }) {
+  const scheduled = isScheduled(j)
   const checking = j.status === 'verifying'
   const left = j.speed > 0 ? duration((j.total_bytes - j.done_bytes) / j.speed) : ''
   const details = checking
@@ -89,23 +101,29 @@ function Row({ job: j, act }: { job: Job; act: (path: string, method?: string) =
       ].filter(Boolean).join(' · ')
   return (
     <li className="panel p-4">
-      <div className="flex items-center gap-4">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <Logo org={j.logo_org} size={40} />
-        <div className="min-w-0 grow">
+        <div className="min-w-0 grow basis-48">
           <Link to={`/m/${j.repo}`} className="block truncate font-semibold hover:underline">{j.repo.split('/')[1]}</Link>
           <p className="text-muted truncate text-sm">
-            <span className="text-ink font-mono">{j.label}</span> · {WORDS[j.status]}
+            <span className="text-ink font-mono">{j.label}</span> · {scheduled ? `Starts ${clock(j.start_at!)}` : WORDS[j.status]}
             {j.files.length > 1 && ` · ${j.files.length} files`}
           </p>
         </div>
-        {isActive(j) && <Button look="quiet" aria-label="Pause" title="Pause" icon={<Pause size={17} />} onClick={() => act(`/${j.id}/pause`)} />}
-        {j.status === 'paused' && <Button icon={<Play size={16} />} onClick={() => act(`/${j.id}/resume`)}>Resume</Button>}
-        {j.status === 'failed' && <Button icon={<RotateCw size={16} />} onClick={() => act(`/${j.id}/resume`)}>Retry</Button>}
-        {j.status === 'failed' ? (
-          <Button look="quiet" aria-label="Remove" title="Remove" icon={<Trash2 size={17} />} onClick={() => act(`/${j.id}`, 'DELETE')} />
-        ) : (
-          <Button look="quiet" aria-label="Cancel" title="Cancel" icon={<X size={18} />} onClick={() => act(`/${j.id}/cancel`)} />
-        )}
+        <div className="ml-auto flex items-center gap-2 sm:gap-4">
+          {scheduled && <Button icon={<Play size={16} />} onClick={() => act(`/${j.id}/resume`)}>Start now</Button>}
+          {(isActive(j) || j.status === 'paused') && (
+            <Button look="quiet" aria-label={scheduled ? 'Change start time' : 'Start later'} title={scheduled ? 'Change start time' : 'Start later'} icon={<Clock size={17} />} onClick={move} />
+          )}
+          {isActive(j) && !scheduled && <Button look="quiet" aria-label="Pause" title="Pause" icon={<Pause size={17} />} onClick={() => act(`/${j.id}/pause`)} />}
+          {j.status === 'paused' && <Button icon={<Play size={16} />} onClick={() => act(`/${j.id}/resume`)}>Resume</Button>}
+          {j.status === 'failed' && <Button icon={<RotateCw size={16} />} onClick={() => act(`/${j.id}/resume`)}>Retry</Button>}
+          {j.status === 'failed' ? (
+            <Button look="quiet" aria-label="Remove" title="Remove" icon={<Trash2 size={17} />} onClick={() => act(`/${j.id}`, 'DELETE')} />
+          ) : (
+            <Button look="quiet" aria-label="Cancel" title="Cancel" icon={<X size={18} />} onClick={() => act(`/${j.id}/cancel`)} />
+          )}
+        </div>
       </div>
       <div className="mt-3">
         <Meter
