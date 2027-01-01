@@ -2,6 +2,10 @@
 
 A model hub for your NAS. Browse Hugging Face, pick a quant, and the GGUF files land in a normal folder that every computer on your network can read.
 
+⭐ **If ModelVault is useful to you, please [leave a star on GitHub](https://github.com/Tech-Flicks/ModelVault).** It helps other people find it.
+
+[![GitHub stars](https://img.shields.io/github/stars/Tech-Flicks/ModelVault?style=social)](https://github.com/Tech-Flicks/ModelVault/stargazers)
+
 ![The Model Hub, with trending GGUF models from Hugging Face](docs/screenshots/store.png)
 
 | Model page | Leaderboard (sample data) |
