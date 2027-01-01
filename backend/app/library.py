@@ -48,7 +48,9 @@ def _scan() -> dict[str, list[dict]]:
 def _header(f: dict, cache: dict) -> dict:
     hit = cache.get(f["path"])
     if hit and hit["size"] == f["size"] and hit["mtime"] == f["mtime"]:
-        return json.loads(hit["info"])
+        info = json.loads(hit["info"])
+        if "pooling" in info or "error" in info:  # else read before 0.4.0, which kept less
+            return info
     try:
         info = gguf.read(config.MODELS_DIR / f["path"])
     except (gguf.GGUFError, OSError) as e:
@@ -205,6 +207,7 @@ def delete(keys: list[str]) -> dict:
         if len(done) == len(models):
             for rel in sorted(companions.get(folder, ())):
                 remove([rel], rel.split("/")[-1])
+    manager.library_changed.set()
     return {"deleted": deleted, "freed": _frees(removed, files), "failed": failed}
 
 

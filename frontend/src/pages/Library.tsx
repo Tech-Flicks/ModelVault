@@ -181,6 +181,7 @@ function RunDialog({ item, onClose }: { item: LibraryItem; onClose: () => void }
   return (
     <Dialog title={`Run ${item.name}`} onClose={onClose}>
       <div className="space-y-5">
+        {item.served && <Snippet title={`Model name in ${item.served.by.join(' and ')}`} text={item.served.name} />}
         <Field label="Where your computer sees the models folder" hint="Saved in this browser.">
           <input className="field font-mono" value={root} onChange={(e) => { setRoot(e.target.value); localStorage.setItem('modelsRoot', e.target.value) }} />
         </Field>

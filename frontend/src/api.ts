@@ -193,6 +193,8 @@ export interface LibraryItem {
   added_at: number
   verified_at: number | null
   can_verify: boolean
+  /** The name to ask for in the model servers that list it. */
+  served: { name: string; by: string[] } | null
   info: { architecture?: string; name?: string; context_length?: number; params?: number; error?: string }
   check: { status: 'running' | 'ok' | 'bad' | 'error'; checked: number; total: number; bad: string[]; error?: string } | null
 }

@@ -9,6 +9,7 @@ import { applyTheme, savedTheme, type Theme } from '../theme'
 import { Button, Dialog, Field, PageTitle, Problem, Section, Spinner, useAction } from '../ui'
 import { Alerts } from './Alerts'
 import { ApiKeys } from './ApiKeys'
+import { Servers } from './Servers'
 
 interface Config {
   engine: 'auto' | 'http'
@@ -29,6 +30,7 @@ export function Settings() {
       <PageTitle title="Settings" />
       <Machine user={user} />
       {user.role === 'admin' && <Server />}
+      {user.role === 'admin' && <Servers />}
       {user.role === 'admin' && <Alerts />}
       {user.role === 'admin' && <People me={user} />}
       <ApiKeys />

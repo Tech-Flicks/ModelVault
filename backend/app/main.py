@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from starlette.datastructures import MutableHeaders
 
-from . import alerts, auth, config, db, hub, keys, leaderboard, library, scores, shares, watch
+from . import alerts, auth, config, db, hub, keys, leaderboard, library, scores, serving, shares, watch
 from .auth import admin_user, current_user
 from .downloader import manager
 from .keys import downloader, reader
@@ -36,9 +36,11 @@ async def lifespan(_: FastAPI):
     alerts.sender.start()
     manager.start()
     watch.start()
+    serving.start()
     scores.refresh_if_old()
     yield
     watch.shutdown()
+    serving.shutdown()
     manager.shutdown()
     alerts.sender.shutdown()
 
@@ -400,8 +402,9 @@ class Keys(BaseModel):
 
 @app.get("/api/library")
 def list_library(_: dict = Depends(reader)):
-    """The models in the models folder."""
-    return library.items()
+    """The models in the models folder. "served" is the model's name in llama-swap and llama.cpp, when it is listed there."""
+    served = serving.served()
+    return [{**i, "served": served.get(i["key"])} for i in library.items()]
 
 
 @app.get("/api/storage")
@@ -585,6 +588,41 @@ def test_channel(name: ChannelName, _: dict = Depends(admin_user)):
 @app.delete("/api/alerts/{name}")
 def delete_channel(name: ChannelName, _: dict = Depends(admin_user)):
     alerts.remove_channel(name)
+    return {"ok": True}
+
+
+# Model servers -----------------------------------------------------------------------------------
+
+ServerName = Literal["llama-swap", "llama-cpp"]
+
+
+class ServerIn(BaseModel):
+    root: str = Field("/models", max_length=1000)  # the models folder as that program sees it
+    context: int = Field(0, ge=0, le=100_000_000)  # 0: whatever llama.cpp picks
+    command: str = Field("", max_length=2000)  # llama-swap only
+    url: str = Field("", max_length=500)  # llama.cpp only
+
+
+@app.get("/api/servers")
+def get_servers(_: dict = Depends(admin_user)):
+    return serving.view()
+
+
+@app.put("/api/servers/{name}")
+def put_server(name: ServerName, body: ServerIn, _: dict = Depends(admin_user)):
+    serving.save(name, body.model_dump())
+    return {"ok": True}
+
+
+@app.post("/api/servers/sync")
+def sync_servers(_: dict = Depends(admin_user)):
+    serving.sync()
+    return {"ok": True}
+
+
+@app.delete("/api/servers/{name}")
+def delete_server(name: ServerName, _: dict = Depends(admin_user)):
+    serving.remove(name)
     return {"ok": True}
 
 
