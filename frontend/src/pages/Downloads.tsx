@@ -1,7 +1,7 @@
 import { Clock, Pause, Play, RotateCw, Trash2, X } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router'
-import { api, isActive, isScheduled, type Job, queryClient, useDownloads } from '../api'
+import { api, isActive, isScheduled, type Job, queryClient, useDownloads, useUser } from '../api'
 import { ago, bytes, clock, duration } from '../format'
 import { StartLater } from '../later'
 import { Button, Empty, Logo, Meter, PageTitle, Problem, Spinner, useAction } from '../ui'
@@ -17,6 +17,7 @@ const WORDS: Record<Job['status'], string> = {
 }
 
 export function Downloads() {
+  const me = useUser()
   const { data: jobs, error, refetch } = useDownloads()
   const { busy, run } = useAction()
   const [moving, setMoving] = useState<Job | null>(null)
@@ -61,7 +62,9 @@ export function Downloads() {
                 <Logo org={j.logo_org} size={28} />
                 <div className="min-w-0 grow">
                   <Link to={`/m/${j.repo}`} className="block truncate font-medium hover:underline">{j.repo.split('/')[1]}</Link>
-                  <span className="text-muted font-mono text-xs">{j.label}</span>
+                  <p className="text-muted truncate text-xs">
+                    <span className="font-mono">{j.label}</span>{j.username && j.username !== me.username && ` · by ${j.username}`}
+                  </p>
                 </div>
                 <span className="text-muted hidden sm:inline">{bytes(j.total_bytes)}</span>
                 <span className="text-muted w-36 text-right">{WORDS[j.status]} {j.finished_at && ago(j.finished_at)}</span>
@@ -88,6 +91,7 @@ function checkProgress(j: Job) {
 }
 
 function Row({ job: j, act, move }: { job: Job; act: (path: string, method?: string) => void; move: () => void }) {
+  const me = useUser()
   const scheduled = isScheduled(j)
   const checking = j.status === 'verifying'
   const left = j.speed > 0 ? duration((j.total_bytes - j.done_bytes) / j.speed) : ''
@@ -108,6 +112,7 @@ function Row({ job: j, act, move }: { job: Job; act: (path: string, method?: str
           <p className="text-muted truncate text-sm">
             <span className="text-ink font-mono">{j.label}</span> · {scheduled ? `Starts ${clock(j.start_at!)}` : WORDS[j.status]}
             {j.files.length > 1 && ` · ${j.files.length} files`}
+            {j.username && j.username !== me.username && ` · by ${j.username}`}
           </p>
         </div>
         <div className="ml-auto flex items-center gap-2 sm:gap-4">

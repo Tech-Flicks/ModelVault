@@ -6,13 +6,15 @@ from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
+from fastapi.openapi.utils import get_openapi
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from starlette.datastructures import MutableHeaders
 
-from . import alerts, auth, config, db, hub, leaderboard, library, scores, shares, watch
+from . import alerts, auth, config, db, hub, keys, leaderboard, library, scores, shares, watch
 from .auth import admin_user, current_user
 from .downloader import manager
+from .keys import downloader, reader
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logging.getLogger("httpx2").setLevel(logging.WARNING)
@@ -61,7 +63,10 @@ class Guard:
 
         path, method = scope["path"], scope["method"]
         if path.startswith("/api/") and method not in ("GET", "HEAD", "OPTIONS"):
-            if not any(k == b"x-modelvault" for k, _ in scope["headers"]):
+            # A browser never adds an API key by itself, so a request with one cannot be forged either.
+            if not any(
+                k == b"x-modelvault" or (k == b"authorization" and auth.is_key(v.decode("latin-1"))) for k, v in scope["headers"]
+            ):
                 refused = JSONResponse({"detail": "Missing X-ModelVault header."}, 403)
                 return await refused(scope, receive, send_with_headers)
         await self.app(scope, receive, send_with_headers)
@@ -196,19 +201,62 @@ def delete_user(user_id: int, me: dict = Depends(admin_user)):
     return {"ok": True}
 
 
+# API keys ----------------------------------------------------------------------------------------
+
+
+class NewKey(BaseModel):
+    name: str = Field(max_length=64)
+    can_download: bool = False
+    days: float | None = Field(None, gt=0, le=3650)
+
+
+@app.get("/api/keys")
+def list_keys(user: dict = Depends(current_user)):
+    return keys.list_for(user)
+
+
+@app.post("/api/keys")
+def add_key(body: NewKey, user: dict = Depends(current_user)):
+    return keys.create(user, body.name, body.can_download, body.days)
+
+
+@app.delete("/api/keys/{key_id}")
+def delete_key(key_id: int, user: dict = Depends(current_user)):
+    keys.delete(user, key_id)
+    return {"ok": True}
+
+
+@app.get("/api/openapi.json")
+def describe_api(_: dict = Depends(reader)):
+    """This description, in the OpenAPI format. It lists only what an API key can use."""
+    return get_openapi(
+        title="ModelVault", version=config.VERSION, routes=[r for r in app.routes if open_to_keys(r)],
+        description="Search Hugging Face for GGUF models and download them to the NAS."
+        " To download: search, read the model to get the key of a quant, queue it, then follow the download by its id.",
+    )
+
+
+def open_to_keys(route) -> bool:
+    asks = getattr(route, "dependant", None)
+    return bool(asks) and any(d.call in (reader, downloader) for d in asks.dependencies)
+
+
 # Hugging Face ------------------------------------------------------------------------------------
 
 
 @app.get("/api/hub/search")
 def search(
     q: str = Query("", max_length=200),
-    sort: str = "trending",
+    sort: str = Query("trending", description="trending, downloads, likes, updated, new or score"),
     author: str = Query("", max_length=96),
     task: str = Query("", max_length=60),
-    size: str = Query("", pattern=r"^((min:\d+[KMBT]?)?,?(max:\d+[KMBT]?)?)$"),
+    size: str = Query(
+        "", pattern=r"^((min:\d+[KMBT]?)?,?(max:\d+[KMBT]?)?)$", description="Number of parameters, such as min:7B,max:32B"
+    ),
     cursor: str = Query("", max_length=2000),
-    _: dict = Depends(current_user),
+    _: dict = Depends(reader),
 ):
+    """Search GGUF models on Hugging Face. Pass the returned cursor back to get the next page."""
     if sort == "score":
         return scores.search(q.strip(), author, task, size, cursor)
     found = hub.search(q.strip(), sort, author, task, size, cursor)
@@ -216,32 +264,38 @@ def search(
 
 
 @app.get("/api/hub/resolve")
-def resolve(text: str = Query(max_length=2000), _: dict = Depends(current_user)):
+def resolve(text: str = Query(max_length=2000), _: dict = Depends(reader)):
+    """Turn a Hugging Face link or an `ollama run hf.co/…` line into a repository and quant. The match is null for other text."""
     return {"match": hub.parse_reference(text)}
 
 
 @app.get("/api/hub/models/{owner}/{name}")
-def model(owner: str, name: str, revision: str = Query("main", max_length=200), _: dict = Depends(current_user)):
+def model(owner: str, name: str, revision: str = Query("main", max_length=200), _: dict = Depends(reader)):
+    """One repository. Each entry in variants is a quant, and its key is what a download asks for."""
     return scores.annotate([hub.model(f"{owner}/{name}", revision)])[0]
 
 
 @app.get("/api/hub/models/{owner}/{name}/readme")
-def readme(owner: str, name: str, _: dict = Depends(current_user)):
+def readme(owner: str, name: str, _: dict = Depends(reader)):
+    """The description of a repository, in Markdown."""
     return {"markdown": hub.readme(f"{owner}/{name}")}
 
 
 @app.get("/api/hub/models/{owner}/{name}/quantizations")
-def quantizations(owner: str, name: str, _: dict = Depends(current_user)):
+def quantizations(owner: str, name: str, _: dict = Depends(reader)):
+    """GGUF repositories made from an original model, most downloaded first."""
     return scores.annotate(hub.quantizations_of(f"{owner}/{name}"))
 
 
 @app.get("/api/scores")
-def score_status(_: dict = Depends(current_user)):
+def score_status(_: dict = Depends(reader)):
+    """Whether Artificial Analysis scores are switched on, and how old they are."""
     return scores.status()
 
 
 @app.get("/api/leaderboard")
-def get_leaderboard(_: dict = Depends(current_user)):
+def get_leaderboard(_: dict = Depends(reader)):
+    """Models ranked by their Artificial Analysis score, with a GGUF repository where one was found."""
     return leaderboard.view()
 
 
@@ -263,12 +317,13 @@ def logo(owner: str, _: dict = Depends(current_user)):
 
 
 class NewDownload(BaseModel):
-    repo: str
+    repo: str = Field(description="owner/name")
     revision: str = "main"
-    variants: list[str] = Field(min_length=1, max_length=50)
-    companions: list[str] | None = None  # None: whatever the model needs by default
-    # Unix time. The browser works it out, so the container's time zone does not matter. None: right away.
-    start_at: float | None = Field(None, gt=0, allow_inf_nan=False)
+    variants: list[str] = Field(min_length=1, max_length=50, description="Keys from the model's variants")
+    # None: whatever the model needs by default
+    companions: list[str] | None = Field(None, description="Keys from the model's companions. Leave out for the ones it needs.")
+    # The browser works the time out, so the container's time zone does not matter.
+    start_at: float | None = Field(None, gt=0, allow_inf_nan=False, description="Unix time to start at. Leave out to start now.")
 
 
 class Schedule(BaseModel):
@@ -276,13 +331,22 @@ class Schedule(BaseModel):
 
 
 @app.get("/api/downloads")
-def downloads(_: dict = Depends(current_user)):
+def downloads(_: dict = Depends(reader)):
+    """The download queue and the latest finished downloads, newest first."""
     return manager.list()
 
 
 @app.post("/api/downloads")
-def add_download(body: NewDownload, user: dict = Depends(current_user)):
-    return {"ids": manager.add(body.repo, body.revision, body.variants, body.companions, user["username"], body.start_at)}
+def add_download(body: NewDownload, user: dict = Depends(downloader)):
+    """Queue one download for each quant. Everything the quant needs comes with it."""
+    by = f"{user['username']} ({user['key_name']})" if "key_id" in user else user["username"]
+    return {"ids": manager.add(body.repo, body.revision, body.variants, body.companions, by, body.start_at)}
+
+
+@app.get("/api/downloads/{job_id}")
+def one_download(job_id: int, _: dict = Depends(reader)):
+    """One download. Its status ends as completed, failed or cancelled."""
+    return manager.get(job_id)
 
 
 @app.post("/api/downloads/clear")
@@ -292,13 +356,15 @@ def clear_downloads(_: dict = Depends(current_user)):
 
 
 @app.post("/api/downloads/{job_id}/schedule")
-def schedule_download(job_id: int, body: Schedule, _: dict = Depends(current_user)):
+def schedule_download(job_id: int, body: Schedule, _: dict = Depends(downloader)):
+    """Hold an unfinished download until a set time."""
     manager.schedule(job_id, body.start_at)
     return {"ok": True}
 
 
 @app.post("/api/downloads/{job_id}/{action}")
-def act_on_download(job_id: int, action: Literal["pause", "resume", "cancel"], _: dict = Depends(current_user)):
+def act_on_download(job_id: int, action: Literal["pause", "resume", "cancel"], _: dict = Depends(downloader)):
+    """Pause, resume or cancel a download. Cancelling deletes what it has so far."""
     getattr(manager, action)(job_id)
     return {"ok": True}
 
@@ -321,12 +387,14 @@ class Keys(BaseModel):
 
 
 @app.get("/api/library")
-def list_library(_: dict = Depends(current_user)):
+def list_library(_: dict = Depends(reader)):
+    """The models in the models folder."""
     return library.items()
 
 
 @app.get("/api/storage")
-def storage(_: dict = Depends(current_user)):
+def storage(_: dict = Depends(reader)):
+    """Space on the models volume, in bytes."""
     return library.storage()
 
 
@@ -358,7 +426,8 @@ def library_updates(_: dict = Depends(current_user)):
 
 
 @app.get("/api/library/updates/latest")
-def latest_updates(_: dict = Depends(current_user)):
+def latest_updates(_: dict = Depends(reader)):
+    """Models in the library that have a newer version, as of the last daily check."""
     return watch.latest()
 
 
