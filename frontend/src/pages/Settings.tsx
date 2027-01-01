@@ -7,6 +7,7 @@ import { ago } from '../format'
 import { applyTheme, savedTheme, type Theme } from '../theme'
 import { Button, Dialog, Field, PageTitle, Problem, Section, Spinner, useAction } from '../ui'
 import { Alerts } from './Alerts'
+import { ApiKeys } from './ApiKeys'
 
 interface Config {
   engine: 'auto' | 'http'
@@ -29,6 +30,7 @@ export function Settings() {
       {user.role === 'admin' && <Server />}
       {user.role === 'admin' && <Alerts />}
       {user.role === 'admin' && <People me={user} />}
+      <ApiKeys />
       <Account />
       <p className="text-muted text-xs">ModelVault {version}</p>
     </>
