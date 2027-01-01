@@ -65,11 +65,6 @@ def main() -> None:
     check("organization logo", hub.logo("Qwen"))
     check("user logo", hub.logo("bartowski"))
 
-    m = hub.model("ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF")
-    check("quants that share a table are complete", m["variants"] and all(v["complete"] and v["table_part"] for v in m["variants"]),
-          [v["quant"] for v in m["variants"]])
-    check("the table is chosen by default", any(k.startswith("ngram/") for k in m["default_companions"]), m["default_companions"])
-
     # Safetensors: each of these publishes its files differently.
     page = hub.search(sort="downloads", format="safetensors")
     check("search finds safetensors", len(page["models"]) == hub.PAGE and any(m["params"] for m in page["models"]))
@@ -91,6 +86,11 @@ def main() -> None:
     m = hub.model("Comfy-Org/Wan_2.1_ComfyUI_repackaged")
     check("ComfyUI files know their folder", {"diffusion_models", "text_encoders", "vae"} <= {v["part"] for v in m["variants"]} and all(v["format"] == "file" for v in m["variants"]),
           [(v["name"], v["part"], v["quant"]) for v in m["variants"]][:6])
+
+    m = hub.model("ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF")
+    check("quants that share a table are complete", m["variants"] and all(v["complete"] and v["table_part"] for v in m["variants"]),
+          [v["quant"] for v in m["variants"]])
+    check("the table is chosen by default", any(k.startswith("ngram/") for k in m["default_companions"]), m["default_companions"])
 
     # Artificial Analysis needs a key, so use their spelling of some names with made-up scores.
     names = [("Qwen4 35B A3B (Xhigh)", "Alibaba"), ("Qwen3.5 122B A10B (Reasoning)", "Alibaba"), ("Gemma 4 31B (Reasoning)", "Google"),

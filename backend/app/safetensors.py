@@ -45,7 +45,7 @@ PARTS = {
 }
 PART_NAMES = [
     ("loras", re.compile(r"(?<![a-z])loras?(?![a-z])", re.I)),
-    ("vae", re.compile(r"(?<![a-z])(vae|ae)(?![a-z])", re.I)),
+    ("vae", re.compile(r"(?<![a-z0-9])(vae|ae)(?![a-z])", re.I)),
     ("controlnet", re.compile(r"controlnet", re.I)),
     ("clip_vision", re.compile(r"clip[-_]vision", re.I)),
     ("text_encoders", re.compile(r"text[-_]encoder|(?<![a-z])(u?mt5|t5xxl|clip[-_][lgh])(?![a-z])", re.I)),
@@ -66,13 +66,14 @@ def quant_label(name: str) -> str | None:
     return found[-1].upper() if found else None
 
 
+def folder_part(folder: str) -> str | None:
+    return next((PARTS[d.lower()] for d in reversed(folder.split("/")) if d.lower() in PARTS), None)
+
+
 def part(path: str) -> str | None:
     """Which of ComfyUI's model folders a file belongs in, as far as its name tells."""
-    *dirs, name = path.split("/")
-    for d in reversed(dirs):
-        if d.lower() in PARTS:
-            return PARTS[d.lower()]
-    return next((p for p, pattern in PART_NAMES if pattern.search(name)), None)
+    folder, name = _split(path)
+    return folder_part(folder) or next((p for p, pattern in PART_NAMES if pattern.search(name)), None)
 
 
 def _split(path: str) -> tuple[str, str]:

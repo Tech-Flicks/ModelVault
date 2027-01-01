@@ -113,6 +113,7 @@ def test_pipeline_in_two_precisions_and_a_single_file():
     ("clip_l.safetensors", "text_encoders", None),
     ("style-lora-v2.safetensors", "loras", None),
     ("explorations.safetensors", None, None),
+    ("sd_xl_base_1.0_0.9vae.safetensors", None, None),
 ])
 def test_single_files_know_their_comfyui_folder(path, part, quant):
     (v,) = group(path)[0].values()

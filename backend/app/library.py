@@ -137,7 +137,8 @@ def items(folders: dict[str, list[dict]] | None = None) -> list[dict]:
                 "format": v["format"],
                 "kind": v.get("kind"),
                 "root": v.get("root"),
-                "part": v.get("part") or info.get("content") if v["format"] == "file" else None,
+                # The tensors inside say more than a file's name does, but not more than the folder it was put in.
+                "part": safetensors.folder_part(v["root"]) or info.get("content") or v["part"] if v["format"] == "file" else None,
                 "folder": folder,
                 "name": v["name"],
                 "repo": rec["repo"] if rec else None,
