@@ -1,0 +1,32 @@
+name: Report a problem
+description: Something in ModelVault is broken or confusing
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Include what you expected instead. Screenshots help. This page is public, so leave out tokens, passwords and share links.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see it too?
+      description: The steps you took, and the model and quant if it is about a download.
+  - type: input
+    id: version
+    attributes:
+      label: ModelVault version
+      description: Shown at the bottom of Settings.
+  - type: input
+    id: system
+    attributes:
+      label: Where does it run?
+      placeholder: Unraid 7.4, Synology, Docker on Ubuntu
+  - type: textarea
+    id: logs
+    attributes:
+      label: Container log
+      description: Optional. The last lines from around the time of the problem. Check them for anything private.
+      render: text

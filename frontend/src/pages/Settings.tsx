@@ -3,6 +3,7 @@ import { LogOut, Trash2 } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
 import { signOut } from '../App'
 import { api, queryClient, useAuth, type User, useScores, useUser } from '../api'
+import { IDEA, problem } from '../feedback'
 import { ago } from '../format'
 import { applyTheme, savedTheme, type Theme } from '../theme'
 import { Button, Dialog, Field, PageTitle, Problem, Section, Spinner, useAction } from '../ui'
@@ -30,7 +31,11 @@ export function Settings() {
       {user.role === 'admin' && <Alerts />}
       {user.role === 'admin' && <People me={user} />}
       <Account />
-      <p className="text-muted text-xs">ModelVault {version}</p>
+      <p className="text-muted flex flex-wrap gap-x-4 gap-y-2 text-xs">
+        <span>ModelVault {version}</span>
+        <a href={problem(version)} target="_blank" rel="noreferrer" className="hover:text-ink underline">Report a problem</a>
+        <a href={IDEA} target="_blank" rel="noreferrer" className="hover:text-ink underline">Suggest an idea</a>
+      </p>
     </>
   )
 }

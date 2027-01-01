@@ -139,6 +139,10 @@ ModelVault keeps Xet's download buffer at about 1 GB for one download and 1.5 GB
 
 Put ModelVault behind a reverse proxy with HTTPS and set `PUBLIC_URL` to its address. Set `FORWARDED_ALLOW_IPS` to the proxy's IP so logins are marked secure and rate limits see the real visitor. Switch off response buffering in the proxy, since the files are large.
 
+## Feedback
+
+[Report a problem or suggest an idea](https://github.com/Tech-Flicks/ModelVault/issues/new/choose). The app links there too, from the side menu and the bottom of Settings.
+
 ## Releasing
 
 In GitHub, open **Actions > Release > Run workflow** and choose patch, minor or major. The workflow runs every test on `main`, publishes `ghcr.io/tech-flicks/modelvault` for amd64 and arm64 with the tags `1.2.3`, `1.2` and `latest`, then creates the `v1.2.3` tag and a GitHub release with generated notes. The first release is 0.1.0.

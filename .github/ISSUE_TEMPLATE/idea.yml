@@ -1,0 +1,11 @@
+name: Suggest an idea
+description: Something you would like ModelVault to do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like to do?
+      description: Tell us what you are trying to get done, and what gets in the way today. This page is public.
+    validations:
+      required: true
