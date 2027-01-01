@@ -55,6 +55,14 @@ def test_other_ways_to_number_shards(shards):
     assert not v["complete"]
 
 
+def test_shards_that_count_from_zero():
+    shards = [f"model-0000{i}-of-00002.safetensors" for i in range(3)]  # gpt-oss: three files that say "of 2"
+    (v,) = group("config.json", "model.safetensors.index.json", *shards, index=set(shards))[0].values()
+    assert v["complete"] and v["shards"] == 3
+    (v,) = group("config.json", "model.safetensors.index.json", *shards[:2], index=set(shards))[0].values()
+    assert not v["complete"]
+
+
 def test_extra_weights_are_looked_up_in_the_index():
     paths = ("config.json", "model.safetensors.index.json", "model-00001-of-00001.safetensors", "mtp.safetensors", "comfy_fp8.safetensors")
     found, asked = group(*paths, index={"model-00001-of-00001.safetensors", "mtp.safetensors"})

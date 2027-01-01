@@ -93,7 +93,7 @@ class _Set:
 
     def __init__(self, folder: str, base: str, count: int, late: str | None):
         usual = USUAL.match(base)
-        self.folder, self.count, self.files = folder, count, []
+        self.folder, self.total, self.files, self.numbers = folder, count, [], set()
         self.usual = bool(usual)
         self.precision = ((usual and usual[2]) or late or "").lower() or None
         # Like a quant's key: the path with the shard numbers left out.
@@ -106,7 +106,12 @@ class _Set:
 
     @property
     def complete(self) -> bool:
-        return len(self.files) == self.count
+        # Most count from 1. Some count from 0, and of those some up to the total, one more than it says.
+        return any(self.numbers >= set(range(first, first + self.total)) for first in (0, 1))
+
+    @property
+    def count(self) -> int:
+        return max(self.total, len(self.files))
 
 
 def group(files: list[dict], read_index, name: str = "") -> list[dict]:
@@ -129,6 +134,7 @@ def group(files: list[dict], read_index, name: str = "") -> list[dict]:
             if not known:
                 known = weights[folder][f"{s.key}:{count}"] = s
             known.files.append(f)
+            known.numbers.add(int(m[2]) if m else 1)
         elif is_support(fname):
             others[folder].append(f)
     if not weights:
@@ -192,7 +198,7 @@ def group(files: list[dict], read_index, name: str = "") -> list[dict]:
             odd = [s for s in rest if s not in main.values()]
             listed, complete = None, True
             index = next((n for n in sorted(have) if (m := INDEX.match(n)) and not m[2] and not m[1].lower().startswith("consolidated")), None)
-            if odd and index:
+            if index and (odd or any(0 in s.numbers for s in main.values())):
                 listed = read_index(_join(d, index))
                 # Without the list, a file too many is better than a model that does not load.
                 more = [s for s in odd if listed is None or any(_split(f["path"])[1] in listed for f in s.files)]
@@ -323,7 +329,7 @@ def summary(types: dict[str, int]) -> dict:
     main = max(types, key=types.get)
     # Packed 4-bit weights hold several parameters in one value, so counting them would mislead.
     packed = any(t in PACKED and n > 0.05 * sum(types.values()) for t, n in types.items())
-    return {"dtype": {"F8_E4M3": "FP8", "F8_E5M2": "FP8", "F16": "FP16", "F32": "FP32"}.get(main, main),
+    return {"dtype": None if main in PACKED else {"F8_E4M3": "FP8", "F8_E5M2": "FP8", "F16": "FP16", "F32": "FP32"}.get(main, main),
             "params": None if packed else sum(types.values())}
 
 
