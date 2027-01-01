@@ -93,6 +93,10 @@ def main() -> None:
           [(len(m["quants"]), m["projector"]) for m in board["models"]])
     check("the leaderboard knows their context memory", all(m["memory"] and m["context_length"] for m in board["models"]),
           [(m["repo"], m["memory"], m["context_length"]) for m in board["models"]])
+    oss = next(m for m in board["models"] if "gpt-oss-120b" in m["repo"])
+    # 36 layers of 8 heads, keys and values of 64, every other one with a window of 128 tokens
+    check("it is the model's own and not a helper's", oss["memory"] == {
+        "per_token": 18 * 8 * 128 * 2 + 1024, "window": 1024, "per_window_token": 18 * 8 * 128 * 2, "fixed": 0}, oss["memory"])
     makers = ["Anthropic", "OpenAI", "Google", "Meta", "xAI", "Amazon", "NVIDIA", "Mistral", "DeepSeek", "Kimi", "MiniMax", "Z AI",
               "Tencent", "Thinking Machines", "Upstage", "Microsoft", "IBM", "Cohere", "Xiaomi"]
     missing = [m for m in makers if not hub.logo(leaderboard.logo_org(m))]

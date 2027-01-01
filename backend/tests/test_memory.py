@@ -71,7 +71,10 @@ def test_shape_stops_before_the_tokenizer():
 def test_model_page_has_the_context(client, fake):
     url = "/api/hub/models/Acme/Tiny-GGUF"
     assert client.get(url).json()["memory"] is None  # the file does not say enough
-    fake.repos["Acme/Shape-GGUF"] = {"Shape-Q4_0.gguf": header(50_000_000, shape=SMALL), "Shape-Q8_0.gguf": b"x" * 60_000_000}
+    fake.repos["Acme/Shape-GGUF"] = {
+        "Shape-Q8_0.gguf": header(50_000_000, shape=SMALL),
+        "helper-Q4_0.gguf": header(1000, shape={**SMALL, "block_count": 1}),
+    }
     found = client.get("/api/hub/models/Acme/Shape-GGUF").json()
     assert found["memory"] == {"per_token": 2048 + 1024, "window": 0, "per_window_token": 0, "fixed": 0}
     client.get("/api/hub/models/Acme/Shape-GGUF")

@@ -236,11 +236,12 @@ class _Body:
 
 
 def context_memory(m: dict) -> dict | None:
-    """What a model's context takes, read from the first bytes of its smallest file. None when that is not possible."""
-    files = [v["files"][0] for v in m["variants"] if v["complete"]]
-    if not files:
+    """What a model's context takes, read from the first bytes of a file. None when that is not possible."""
+    variants = [v for v in m["variants"] if v["complete"]]
+    if not variants:
         return None
-    path = min(files, key=lambda f: f["size"])["path"]
+    # The largest, because a small file can be a helper model. The first part of a split one has the header.
+    path = max(variants, key=lambda v: v["size"])["files"][0]["path"]
     url = f"{config.HF_ENDPOINT}/{m['id']}/resolve/{quote(m['sha'] or 'main', safe='')}/{quote(path)}"
     key = f"memory:{url}"
     now = time.time()
