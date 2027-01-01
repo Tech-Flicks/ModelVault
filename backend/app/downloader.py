@@ -132,6 +132,14 @@ def sha256_file(path: Path, stop: threading.Event | None = None, progress=None) 
     return h.hexdigest()
 
 
+def same_text(path: Path, f: dict) -> bool:
+    """Whether a small file without a SHA-256 is this version. Git's hash is all that is published for those."""
+    if f["sha256"] or not f.get("blob"):
+        return True
+    data = path.read_bytes()
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest() == f["blob"]
+
+
 class Checksum:
     """Hashes a partial file in order while it is still downloading.
 
@@ -292,7 +300,7 @@ class Manager:
         check_start(start_at)
         info = hub.model(repo, revision)
         if not info["variants"]:
-            raise HTTPException(422, "This repository has no GGUF files to download.")
+            raise HTTPException(422, "This repository has no GGUF or safetensors files to download.")
         extra_keys = info["default_companions"] if companions is None else companions
         by_key = {v["key"]: v for v in info["variants"]}
         extra_by_key = {c["key"]: c for c in info["companions"]}
@@ -314,19 +322,20 @@ class Manager:
             v = by_key.get(key) or extra_by_key[key]
             if not v["complete"]:
                 raise HTTPException(
-                    422, f"{v['name']} is missing parts on Hugging Face ({len(v['files'])} of {v['shards']} uploaded)."
+                    422, f"{v['name']} is missing parts on Hugging Face ({v.get('weights', len(v['files']))} of {v['shards']} uploaded)."
                 )
             parts = v["files"]
             if v.get("table_part"):
                 parts = [*parts, {**table, "path": v["table_part"], "source": table["path"]}]
                 parts.sort(key=lambda f: f["path"])
-            files = list({f["path"]: f for f in [*parts, *extras]}.values())
+            # Projectors, draft heads and tables are for llama.cpp.
+            files = list({f["path"]: f for f in [*parts, *(extras if v["format"] == "gguf" else [])]}.values())
             for f in files:
                 content = stored_once(repo, f, can_link)
                 if content not in planned and not self._in_place(repo, f) and not (can_link and self._twin(repo, f)):
                     needed += f["size"]
                 planned.add(content)
-            plans.append((v["quant"] or v["name"], files))
+            plans.append((v["label"], files))
 
         free = shutil.disk_usage(config.MODELS_DIR).free - RESERVE - waiting
         if needed > free:
@@ -493,6 +502,8 @@ class Manager:
         target = config.MODELS_DIR / repo / f["path"]
         if not target.is_file() or target.stat().st_size != f["size"]:
             return False
+        if not same_text(target, f):
+            return False
         known = db.one("SELECT sha256 FROM files WHERE path = ?", (f"{repo}/{f['path']}",))
         return not (known and f["sha256"] and known["sha256"] != f["sha256"])
 
@@ -555,6 +566,8 @@ class Manager:
                 if checksum:
                     matches = checksum.result() == f["sha256"]
                     self._phase(task, "downloading")
+                else:
+                    matches = same_text(part.path, f)
             finally:
                 if checksum:
                     checksum.close()
@@ -592,10 +605,10 @@ class Manager:
     def _record(task: Task, rel: str, f: dict) -> None:
         now = time.time()
         db.run(
-            "INSERT OR REPLACE INTO files (path, repo, remote_path, revision, size, sha256, logo_org, downloaded_at, verified_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT OR REPLACE INTO files (path, repo, remote_path, revision, size, sha256, logo_org, downloaded_at, verified_at, blob)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (rel, task.job["repo"], f.get("source") or f["path"], task.job["revision"], f["size"], f["sha256"], task.job["logo_org"],
-             now, now if f["sha256"] else None),
+             now, now if f["sha256"] else None, f.get("blob")),
         )
 
     def _fetch(self, task: Task, f: dict, part: Partial) -> None:

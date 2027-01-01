@@ -52,7 +52,8 @@ CREATE TABLE IF NOT EXISTS files (
     sha256 TEXT,
     logo_org TEXT,
     downloaded_at REAL NOT NULL,
-    verified_at REAL
+    verified_at REAL,
+    blob TEXT
 );
 CREATE TABLE IF NOT EXISTS gguf_cache (
     path TEXT PRIMARY KEY,
@@ -115,6 +116,8 @@ def init() -> None:
     connect().executescript(SCHEMA)
     if not any(c["name"] == "start_at" for c in all("PRAGMA table_info(jobs)")):  # made before 0.3.0
         run("ALTER TABLE jobs ADD COLUMN start_at REAL")
+    if not any(c["name"] == "blob" for c in all("PRAGMA table_info(files)")):  # made before safetensors support
+        run("ALTER TABLE files ADD COLUMN blob TEXT")
     # The database holds password hashes, the Hugging Face token, the Artificial Analysis key and alert webhooks.
     (config.DATA_DIR / "modelvault.db").chmod(0o600)
     connect().execute("DELETE FROM sessions WHERE expires_at < ?", (time.time(),))

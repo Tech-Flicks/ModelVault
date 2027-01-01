@@ -3,10 +3,11 @@ import { ArrowUpCircle, Download, HardDrive, Link2, ShieldCheck, Terminal, Trash
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { api, type LibraryItem, queryClient, type Share, useLibrary, useStorage, useUser } from '../api'
-import { ago, bytes, context, params } from '../format'
+import { ago, bytes, chipLabel, context, params } from '../format'
 import { Button, CopyButton, cx, Dialog, Empty, Field, Logo, PageTitle, Problem, Spinner, useAction } from '../ui'
 import { DeleteDialog } from './Cleanup'
 import { shareUrl } from './Links'
+import { partName, RunSafetensors } from './Safetensors'
 
 type Open = { kind: 'share' | 'run' | 'delete' | 'files'; item: LibraryItem } | null
 interface Update { key: string; repo: string; remote_key: string; companions: string[] }
@@ -44,7 +45,7 @@ export function Library() {
       </PageTitle>
       {items.length === 0 ? (
         <Empty title="Your vault is empty">
-          Download a model from the <Link to="/" className="text-accent underline">Model Hub</Link>, or copy GGUF files into the models folder. Both show up here.
+          Download a model from the <Link to="/" className="text-accent underline">Model Hub</Link>, or copy GGUF or safetensors files into the models folder. Both show up here.
         </Empty>
       ) : (
         <>
@@ -71,7 +72,8 @@ function Row({ item: i, update, open }: { item: LibraryItem; update?: Update; op
   const navigate = useNavigate()
   const { run } = useAction()
   const repo = i.repo ?? i.repo_guess
-  const facts = [bytes(i.size), params(i.info.params), i.info.context_length && `${context(i.info.context_length)} context`, `added ${ago(i.added_at)}`]
+  const chip = chipLabel(i)
+  const facts = [partName(i.part), bytes(i.size), i.format === 'file' ? repo : params(i.info.params), i.info.context_length && `${context(i.info.context_length)} context`, `added ${ago(i.added_at)}`]
   const usable = i.complete && !i.downloading
 
   const verify = () =>
@@ -93,9 +95,9 @@ function Row({ item: i, update, open }: { item: LibraryItem; update?: Update; op
       <div className="min-w-0 grow basis-60">
         <div className="flex items-center gap-2">
           <h2 className="truncate font-semibold" title={i.key}>
-            {repo ? <Link to={`/m/${repo}`} className="hover:underline">{repo.split('/')[1]}</Link> : i.name}
+            {repo ? <Link to={`/m/${repo}`} className="hover:underline">{i.format === 'gguf' ? repo.split('/')[1] : i.name}</Link> : i.name}
           </h2>
-          {i.quant && <span className="bg-sunken shrink-0 rounded px-1.5 font-mono text-xs leading-5 font-medium">{i.quant}</span>}
+          {chip && <span className="bg-sunken shrink-0 rounded px-1.5 font-mono text-xs leading-5 font-medium">{chip}</span>}
         </div>
         <p className="text-muted mt-0.5 text-sm">{facts.filter(Boolean).join(' · ')}{i.companions.some((c) => c.kind === 'vision') && ' · image input'}</p>
         <Condition item={i} />
@@ -119,7 +121,7 @@ function Condition({ item: i }: { item: LibraryItem }) {
     : c?.status === 'bad' ? [`Damaged: ${c.bad.map((p) => p.split('/').at(-1)).join(', ')}. Delete the model and download it again.`, 'text-bad']
     : c?.status === 'error' ? [`Could not read the files: ${c.error}`, 'text-bad']
     : i.downloading ? ['Still downloading', 'text-muted']
-    : !i.complete ? [`${i.files.length} of ${i.shards} parts are here, so this model will not load`, 'text-bad']
+    : !i.complete ? [`${i.parts} of ${i.shards} parts are here, so this model will not load`, 'text-bad']
     : i.info.error ? [`This may not be a working model: ${i.info.error}`, 'text-warn']
     : c?.status === 'ok' ? ['Files match the originals', 'text-accent']
     : ['', '']
@@ -172,6 +174,8 @@ function ShareDialog({ item, onClose }: { item: LibraryItem; onClose: () => void
 
 function RunDialog({ item, onClose }: { item: LibraryItem; onClose: () => void }) {
   const [root, setRoot] = useState(localStorage.getItem('modelsRoot') ?? '/path/to/models')
+  const save = (value: string) => { setRoot(value); localStorage.setItem('modelsRoot', value) }
+  if (item.format !== 'gguf') return <RunSafetensors item={item} root={root} setRoot={save} onClose={onClose} snippet={Snippet} />
   const base = root.replace(/[\\/]+$/, '')
   const path = (p: string) => `${base}/${p}`
   const model = path(item.files[0].path)
@@ -182,7 +186,7 @@ function RunDialog({ item, onClose }: { item: LibraryItem; onClose: () => void }
     <Dialog title={`Run ${item.name}`} onClose={onClose}>
       <div className="space-y-5">
         <Field label="Where your computer sees the models folder" hint="Saved in this browser.">
-          <input className="field font-mono" value={root} onChange={(e) => { setRoot(e.target.value); localStorage.setItem('modelsRoot', e.target.value) }} />
+          <input className="field font-mono" value={root} onChange={(e) => save(e.target.value)} />
         </Field>
         <Snippet title="llama.cpp" text={llama} />
         {item.shards === 1 && !vision && (

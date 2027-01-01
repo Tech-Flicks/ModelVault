@@ -53,3 +53,10 @@ export function duration(s: number): string {
 }
 
 export const task = (t: string) => t.replaceAll('-', ' ').replace(/^./, (c) => c.toUpperCase())
+
+/** What to show next to a model's name in the library. A folder inside a repository is labelled with its own name, which is the title already. */
+export const chipLabel = (i: { format: string; label: string; name: string; quant: string | null }) =>
+  i.format === 'folder' && i.label !== i.name ? i.label : i.quant
+
+/** For use between double quotes in a command that people paste. File names come from strangers. */
+export const quoted = (text: string) => `"${text.replace(/[$`"]/g, '\\$&')}"`

@@ -1,6 +1,6 @@
 # ModelVault
 
-A model hub for your NAS. Browse Hugging Face, pick a quant, and the GGUF files land in a normal folder that every computer on your network can read.
+A model hub for your NAS. Browse Hugging Face, pick a quant, and the files land in a normal folder that every computer on your network can read. It handles GGUF for llama.cpp, Ollama and LM Studio, and safetensors for vLLM and ComfyUI.
 
 ![The Model Hub, with trending GGUF models from Hugging Face](docs/screenshots/store.png)
 
@@ -12,17 +12,18 @@ A model hub for your NAS. Browse Hugging Face, pick a quant, and the GGUF files 
 | --- | --- |
 | ![The library, with the models on the NAS](docs/screenshots/library.png) | ![A download at 238 MB/s, above the finished ones](docs/screenshots/downloads.png) |
 
-- **Model Hub**: search and filter GGUF models with logos, descriptions, downloads, likes and licenses, straight from Hugging Face.
+- **Model Hub**: search and filter GGUF or safetensors models with logos, descriptions, downloads, likes and licenses, straight from Hugging Face.
 - **Paste anything**: a Hugging Face page, a file link, or an `ollama run hf.co/…` line opens the model with that quant selected.
 - **Intelligence scores** (optional): with a free Artificial Analysis key, models show their score and rank, and the Model Hub can sort by it.
 - **Leaderboard**: a ranked chart of the scored models. Choose which ones it shows, and open the ones you can download.
 - **Quant picker**: enter your GPU and RAM once and see which quants fit, with a recommended one selected.
 - **Complete models**: every part of a split model, including a table that several quants share, plus the image projector a vision model needs.
+- **Safetensors**: whole models for vLLM and Transformers with their configuration and tokenizer, Diffusers pipelines by precision, and single files for ComfyUI. See [below](#safetensors).
 - **Fast, careful downloads**: Hugging Face's Xet protocol with a parallel HTTPS fallback. Pause, resume, survive restarts, limit the speed. Each file is checked against its published SHA-256 before it appears in your folder.
 - **Overnight downloads**: use **Start later** to queue big models for a set time, or move a running download to tonight. The time is the one on your own clock, whatever time zone the container uses. If the server is off at that moment, the download starts when it is back.
 - **Alerts** (optional): a message on Discord, ntfy or Unraid when a download finishes or fails, or when a model you own has a newer version.
 - **Share links**: send someone a download link with an optional password and expiry date. They need no account.
-- **Library**: also shows models you copied in yourself. Check files for damage, find models that were updated, and copy the command to run them in llama.cpp, Ollama or LM Studio.
+- **Library**: also shows models you copied in yourself. Check files for damage, find models that were updated, and copy the command to run them in llama.cpp, Ollama, LM Studio or vLLM, or the paths for ComfyUI.
 - **Storage cleanup**: see which models take the most space and delete several at once. It shows what you really get back, because quants can share a file.
 - **Accounts**: admins and members.
 
@@ -73,6 +74,16 @@ MODELS_PATH/
 ```
 
 Real files, no links or caches, so SMB, NFS and other containers can use them directly. LM Studio expects this same layout. Some models have one large table that every quant needs as its second part. It is downloaded once, and each quant gets a hard link to it under the name llama.cpp looks for. A hard link looks like an ordinary file to every program and takes no extra space. If the volume does not support hard links, each quant gets its own copy.
+
+### Safetensors
+
+Choose **Safetensors** as the format in the Model Hub, or paste a link. The choice is remembered in your browser.
+
+- **Complete models** are everything vLLM or Transformers needs, in one folder: `vllm serve /path/to/models/Qwen/Qwen3-8B`. The same weights in other formats (`original/`, `.bin`, `.pth`, ONNX) are left out. Where Mistral publishes its own format too, you can pick either. Some models come with Python files, which only run if you tell vLLM or Transformers to trust them.
+- **Pipelines** for Diffusers are offered in each precision they are published in. Two precisions share their small files on disk.
+- **Single files** are for ComfyUI, and you can pick just the ones your workflow asks for. They keep the repository's folders. **How to run** in the library writes the `extra_model_paths.yaml` entry that makes ComfyUI find all of them, so nothing has to be moved or copied.
+
+The small text files have no SHA-256 on Hugging Face, so they are checked against their Git hash. A fixed chat template or configuration therefore also counts as a newer version.
 
 Unfinished downloads stay in the hidden `.modelvault` folder on the same volume.
 

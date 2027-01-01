@@ -10,12 +10,13 @@ from urllib.parse import parse_qs, quote, unquote, urljoin, urlparse
 import httpx2
 from fastapi import HTTPException
 
-from . import config, db, quants
+from . import config, db, quants, safetensors
 
 REPO = re.compile(r"^[A-Za-z0-9][\w.\-]{0,95}/[A-Za-z0-9_][\w.\-]{0,95}$")
 OWNER = re.compile(r"^[A-Za-z0-9][\w.\-]{0,95}$")
 SORTS = {"trending": "trendingScore", "downloads": "downloads", "likes": "likes", "updated": "lastModified", "new": "createdAt"}
-LIST_FIELDS = ["author", "createdAt", "downloads", "gated", "gguf", "lastModified", "likes", "pipeline_tag", "tags"]
+FORMATS = ("gguf", "safetensors")  # also the tags Hugging Face filters by
+LIST_FIELDS = ["author", "createdAt", "downloads", "gated", "gguf", "lastModified", "likes", "pipeline_tag", "safetensors", "tags"]
 PAGE = 24
 
 _http = httpx2.Client(
@@ -99,6 +100,7 @@ def _summary(m: dict) -> dict:
     repo = m.get("id") or m.get("modelId") or ""
     tags = m.get("tags") or []
     gguf = m.get("gguf") or {}
+    tensors = m.get("safetensors") or {}
     base = base_model(tags)
     return {
         "id": repo,
@@ -116,14 +118,16 @@ def _summary(m: dict) -> dict:
         "license": _tag(tags, "license:"),
         "gated": bool(m.get("gated")),
         "is_gguf": "gguf" in tags or bool(gguf),
-        "params": gguf.get("total"),
-        "architecture": gguf.get("architecture"),
+        "params": gguf.get("total") or tensors.get("total"),
+        "architecture": gguf.get("architecture") or (m.get("config") or {}).get("model_type"),
         "context_length": gguf.get("context_length"),
     }
 
 
-def search(q: str = "", sort: str = "trending", author: str = "", task: str = "", size: str = "", cursor: str = "") -> dict:
-    params: list[tuple[str, str]] = [("filter", "gguf"), ("sort", SORTS.get(sort, "trendingScore")), ("limit", str(PAGE))]
+def search(
+    q: str = "", sort: str = "trending", author: str = "", task: str = "", size: str = "", cursor: str = "", format: str = "gguf"
+) -> dict:
+    params: list[tuple[str, str]] = [("filter", format), ("sort", SORTS.get(sort, "trendingScore")), ("limit", str(PAGE))]
     if q:
         params.append(("search", q))
     if author:
@@ -183,12 +187,14 @@ def read_model(repo: str, revision: str = "main") -> dict:
             "path": s["rfilename"],
             "size": s.get("size") or (s.get("lfs") or {}).get("size") or 0,
             "sha256": (s.get("lfs") or {}).get("sha256"),
+            "blob": None if s.get("lfs") else s.get("blobId"),  # small text files only have a Git hash
         }
         for s in data.get("siblings") or []
         if safe_path(s["rfilename"])
     ]
     variants, companions = quants.group(files)
     table = quants.pair_tables(variants, companions)
+    variants += _safetensors(repo, data.get("sha") or revision, files, data)
     out.update(
         sha=data.get("sha"),
         tags=[t for t in data.get("tags") or [] if ":" not in t][:20],
@@ -198,6 +204,23 @@ def read_model(repo: str, revision: str = "main") -> dict:
         url=f"{config.HF_ENDPOINT}/{repo}",
     )
     return out
+
+
+def _safetensors(repo: str, revision: str, files: list[dict], data: dict) -> list[dict]:
+    def read_index(path: str) -> set[str] | None:
+        try:
+            listed = get(f"/{repo}/resolve/{quote(revision, safe='')}/{quote(path)}").json()["weight_map"]
+            return set(listed.values())
+        except (HTTPException, ValueError, KeyError, TypeError, AttributeError):
+            return None
+
+    usable = [f for f in files if f["path"].split("/")[0].lower() not in safetensors.COPIES]
+    found = safetensors.group(usable, read_index, repo.split("/")[1])
+    dtype = safetensors.summary((data.get("safetensors") or {}).get("parameters") or {}).get("dtype")
+    for v in found:
+        if dtype and v["kind"] == "model" and not v["root"] and not v["quant"]:
+            v["quant"] = v["label"] = dtype
+    return found
 
 
 def model(repo: str, revision: str = "main") -> dict:

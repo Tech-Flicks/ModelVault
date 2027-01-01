@@ -131,8 +131,15 @@ export interface Variant {
   /** Set when one part is a table that several quants share. */
   table_part?: string
   files: { path: string; size: number }[]
+  format: 'gguf' | 'folder' | 'file'
+  label: string
+  /** Only for safetensors: what the folder is, where it is, how many files are weights, and ComfyUI's folder for a single file. */
+  kind?: string
+  root?: string
+  weights?: number
+  part?: string | null
 }
-export interface Companion extends Variant {
+export interface Companion extends Omit<Variant, 'kind'> {
   kind: 'vision' | 'draft' | 'table'
 }
 export interface Model extends ModelSummary {
@@ -165,6 +172,15 @@ export interface Job {
 }
 export interface LibraryItem {
   key: string
+  format: Variant['format']
+  /** For a safetensors folder: 'model', 'mistral', 'pipeline' or 'adapter'. */
+  kind: string | null
+  root: string | null
+  /** Which of ComfyUI's model folders a single file belongs in. */
+  part: string | null
+  label: string
+  /** How many of the shards are here. */
+  parts: number
   folder: string
   name: string
   repo: string | null

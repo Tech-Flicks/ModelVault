@@ -5,6 +5,7 @@ import binascii
 import hashlib
 import hmac
 import json
+import os
 import secrets
 import time
 
@@ -73,11 +74,13 @@ def _open(token: str) -> dict:
 
 
 def _files(s: dict) -> list[dict]:
-    out = []
-    for rel in json.loads(s["files"]):
+    out, paths = [], json.loads(s["files"])
+    # Files of a pipeline have the same names in different folders, and need those folders to work.
+    folder = os.path.commonpath([os.path.dirname(p) for p in paths]) if paths else ""
+    for rel in paths:
         path = config.MODELS_DIR / rel
         if path.is_file():
-            out.append({"name": path.name, "path": rel, "size": path.stat().st_size})
+            out.append({"name": rel.removeprefix(folder).lstrip("/"), "path": rel, "size": path.stat().st_size})
     return out
 
 

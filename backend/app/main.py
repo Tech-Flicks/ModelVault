@@ -207,11 +207,12 @@ def search(
     task: str = Query("", max_length=60),
     size: str = Query("", pattern=r"^((min:\d+[KMBT]?)?,?(max:\d+[KMBT]?)?)$"),
     cursor: str = Query("", max_length=2000),
+    format: Literal["gguf", "safetensors"] = "gguf",
     _: dict = Depends(current_user),
 ):
-    if sort == "score":
+    if sort == "score" and format == "gguf":
         return scores.search(q.strip(), author, task, size, cursor)
-    found = hub.search(q.strip(), sort, author, task, size, cursor)
+    found = hub.search(q.strip(), sort, author, task, size, cursor, format)
     return {**found, "models": scores.annotate(found["models"])}
 
 
