@@ -27,6 +27,7 @@ A model hub for your NAS. Browse Hugging Face, pick a quant, and the GGUF files 
 - **Alerts** (optional): a message on Discord, ntfy or Unraid when a download finishes or fails, or when a model you own has a newer version.
 - **Share links**: send someone a download link with an optional password and expiry date. They need no account.
 - **Library**: also shows models you copied in yourself. Check files for damage, find models that were updated, and copy the command to run them in llama.cpp, Ollama or LM Studio.
+- **Ready to run** (optional): new downloads show up by themselves in llama-swap or in llama.cpp's multi-model server, and deleted models disappear from them.
 - **Storage cleanup**: see which models take the most space and delete several at once. It shows what you really get back, because quants can share a file.
 - **Accounts**: admins and members.
 
@@ -134,6 +135,25 @@ ModelVault looks for newer versions once a day. You can change this to once a we
 If you have memory to spare, add `HF_XET_HIGH_PERFORMANCE: "1"` to the service's environment to let Xet use more of the connection.
 
 ModelVault keeps Xet's download buffer at about 1 GB for one download and 1.5 GB in total. If downloads are slower than your connection and disk allow, raise `HF_XET_RECONSTRUCTION_DOWNLOAD_BUFFER_SIZE` (`1gb`) and `HF_XET_RECONSTRUCTION_DOWNLOAD_BUFFER_LIMIT` (`1500mb`) the same way.
+
+### Model servers
+
+ModelVault can keep a list of your models for [llama-swap](https://github.com/mostlygeek/llama-swap) and for [llama.cpp's server](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md#using-multiple-models), so you never write a command or config entry for a new download. An admin turns this on under **Settings > Model servers**, then connects the program once. It needs the same models folder mounted. If it sees that folder under another path than `/models`, enter that path.
+
+| | llama-swap (230 or newer) | llama.cpp server |
+| --- | --- | --- |
+| Setting | `-config-dir /models/modelvault-config` with `-watch-config`, or `LLAMA_SWAP_CONFIG_DIR` in its unified images | `LLAMA_ARG_MODELS_PRESET=/models/modelvault-config/llama-cpp.ini`, or `--models-preset`. Remove any setting that loads one fixed model |
+| New models appear | Within seconds | At once if you enter the server's address in ModelVault, otherwise after a restart |
+| The running model | Is unloaded when the list changes | Carries on |
+| Your own config | Keeps working next to it. A model name may only be used once | Options on the server's own command apply to every model |
+
+Turn it on in ModelVault first, because both programs expect the folder or file to exist when they start. Vision models get their image projector, and embedding and reranking models get the option they need. Each model is listed under its file name, and keeps that name. **How to run** in the library shows it.
+
+The unified llama-swap images drop their default config file when `LLAMA_SWAP_CONFIG_DIR` is set. If you have your own, set `LLAMA_SWAP_CONFIG` to its path as well.
+
+llama-swap gives a model two minutes to load. For big models on slow disks, raise `healthCheckTimeout` in your own llama-swap config.
+
+Models you copy in yourself are added within about 5 minutes. Incomplete, unreadable and image generation models are left out. Don't edit the files in `modelvault-config`, because they are overwritten.
 
 ## Sharing outside your network
 

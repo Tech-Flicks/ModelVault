@@ -78,4 +78,6 @@ def read(path: Path) -> dict:
         "context_length": meta.get(f"{arch}.context_length"),
         "params": params,
         "has_chat_template": bool(meta.get("tokenizer.chat_template")),
+        "has_tokenizer": "tokenizer.ggml.tokens" in meta,
+        "pooling": meta.get(f"{arch}.pooling_type"),  # set for embedding and reranking models
     }

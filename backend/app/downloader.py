@@ -225,6 +225,7 @@ class Manager:
         self.tasks: dict[int, Task] = {}
         self.lock = threading.RLock()
         self.wake = threading.Event()
+        self.library_changed = threading.Event()  # set when models may have come or gone
         self.closing = False
         self.bucket = Bucket()
         self.path_locks: dict[str, threading.Lock] = {}
@@ -486,6 +487,7 @@ class Manager:
                 finally:
                     self.tasks.pop(task.id, None)  # or this slot would stay taken until a restart
             self.wake.set()
+            self.library_changed.set()
 
     @staticmethod
     def _in_place(repo: str, f: dict) -> bool:
