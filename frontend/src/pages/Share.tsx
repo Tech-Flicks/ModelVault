@@ -4,7 +4,7 @@ import { type FormEvent, useState } from 'react'
 import { useParams } from 'react-router'
 import { api } from '../api'
 import { Brand } from '../App'
-import { ago, bytes } from '../format'
+import { ago, bytes, quoted } from '../format'
 import { Button, CopyButton, Field, Logo, Problem, Spinner } from '../ui'
 
 interface PublicShare {
@@ -74,7 +74,7 @@ function Files({ share, token }: { share: PublicShare; token: string }) {
   const files = share.files ?? []
   const url = (path: string) => `/s/${token}/${path.split('/').map(encodeURIComponent).join('/')}`
   const auth = share.protected ? '-u :PASSWORD ' : ''
-  const script = files.map((f) => `curl -L -C - ${auth}-O "${location.origin}${url(f.path)}"`).join('\n')
+  const script = files.map((f) => `curl -L -C - ${auth}${f.name.includes('/') ? `--create-dirs -o ${quoted(f.name)}` : '-O'} "${location.origin}${url(f.path)}"`).join('\n')
   if (!files.length) return <Problem error="These files are no longer on the server. Ask the person who sent you the link." />
   return (
     <>
@@ -91,7 +91,7 @@ function Files({ share, token }: { share: PublicShare; token: string }) {
           </li>
         ))}
       </ul>
-      {files.length > 1 && <p className="text-muted mt-3 text-sm">You need all {files.length} files. Keep them in the same folder.</p>}
+      {files.length > 1 && <p className="text-muted mt-3 text-sm">You need all {files.length} files. {files.some((f) => f.name.includes('/')) ? 'Keep them in the folders shown here. The terminal commands below do that for you.' : 'Keep them in the same folder.'}</p>}
       <details className="mt-6 text-sm">
         <summary className="font-medium">Download from a terminal</summary>
         <pre className="bg-sunken mt-3 mb-2 overflow-x-auto rounded-md p-3 font-mono text-xs leading-relaxed">{script}</pre>

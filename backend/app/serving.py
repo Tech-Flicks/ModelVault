@@ -121,7 +121,7 @@ def _problem(item: dict) -> str | None:
 def _ready(items: list[dict], listed: dict[str, str]) -> tuple[list[dict], list[dict]]:
     ready, left_out = [], []
     for i in items:
-        if quants.companion_kind(i["key"]):
+        if i["format"] != "gguf" or quants.companion_kind(i["key"]):
             continue
         if i["key"] not in listed:
             # New models wait for their last file. One that is being updated stays listed meanwhile.

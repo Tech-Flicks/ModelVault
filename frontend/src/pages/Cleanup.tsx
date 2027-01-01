@@ -3,7 +3,7 @@ import { ArrowLeft, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { api, type DeletePlan, type DeleteResult, type LibraryItem, queryClient, useLibrary, useStorage, useUser } from '../api'
-import { ago, bytes } from '../format'
+import { ago, bytes, chipLabel } from '../format'
 import { Button, cx, Dialog, Empty, Logo, PageTitle, Problem, Spinner, useAction, useToast } from '../ui'
 
 const SORTS = {
@@ -114,6 +114,7 @@ function Row({ item: i, largest, on, flip }: { item: LibraryItem; largest: numbe
   const shared = i.size - i.frees
   const width = (n: number) => ({ width: `${(n / largest) * 100}%` })
   const repo = i.repo ?? i.repo_guess
+  const chip = chipLabel(i)
   return (
     <li>
       <label className={cx('flex items-center gap-4 p-4', i.downloading ? 'opacity-60' : 'cursor-pointer', on && 'bg-accent/10')}>
@@ -121,8 +122,8 @@ function Row({ item: i, largest, on, flip }: { item: LibraryItem; largest: numbe
         <Logo org={i.logo_org} size={36} />
         <span className="min-w-0 grow">
           <span className="flex items-center gap-2">
-            <span className="truncate font-semibold" title={i.key}>{repo ? repo.split('/')[1] : i.name}</span>
-            {i.quant && <span className="bg-sunken shrink-0 rounded px-1.5 font-mono text-xs leading-5 font-medium">{i.quant}</span>}
+            <span className="truncate font-semibold" title={i.key}>{repo && i.format === 'gguf' ? repo.split('/')[1] : i.name}</span>
+            {chip && <span className="bg-sunken shrink-0 rounded px-1.5 font-mono text-xs leading-5 font-medium">{chip}</span>}
             <span className="ml-auto shrink-0 pl-2 text-sm font-medium">{bytes(i.size)}</span>
           </span>
           <span aria-hidden className="bg-sunken mt-2 flex h-1.5 overflow-hidden rounded-full">

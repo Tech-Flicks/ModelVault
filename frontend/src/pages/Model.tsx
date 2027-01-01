@@ -11,6 +11,7 @@ import { ago, bytes, clock, context, count, params, score, task } from '../forma
 import { StartLater } from '../later'
 import { Button, cx, Empty, Logo, Problem, ScoreCredit, Spinner, useAction } from '../ui'
 import { ModelCard } from './ModelHub'
+import { SafetensorsPicker } from './Safetensors'
 
 export function ModelPage() {
   const { owner, name } = useParams()
@@ -62,9 +63,23 @@ export function ModelPage() {
         </p>
       )}
 
-      {m.variants.length ? <QuantPicker model={m} rev={rev} wanted={{ file: url.get('file'), quant: url.get('quant') }} /> : <Quantizations repo={repo} />}
+      <Files model={m} rev={rev} wanted={{ file: url.get('file'), quant: url.get('quant') }} />
       <Readme model={m} rev={rev} />
     </article>
+  )
+}
+
+interface Wanted { file: string | null; quant: string | null }
+
+function Files({ model, rev, wanted }: { model: Model; rev: string; wanted: Wanted }) {
+  const gguf = useMemo(() => ({ ...model, variants: model.variants.filter((v) => v.format === 'gguf') }), [model])
+  const tensors = useMemo(() => model.variants.filter((v) => v.format !== 'gguf'), [model])
+  return (
+    <>
+      {gguf.variants.length > 0 && <QuantPicker model={gguf} rev={rev} wanted={wanted} />}
+      {tensors.length > 0 && <SafetensorsPicker model={model} variants={tensors} rev={rev} file={wanted.file} />}
+      {!gguf.variants.length && <Quantizations repo={model.id} optional={tensors.length > 0} />}
+    </>
   )
 }
 
@@ -93,15 +108,16 @@ function Intelligence({ scores: s }: { scores: Scores }) {
 }
 
 /** The base repository has no GGUF files, so offer the ones people made from it. */
-function Quantizations({ repo }: { repo: string }) {
+function Quantizations({ repo, optional }: { repo: string; optional: boolean }) {
   const { data, error, refetch } = useQuery({
     queryKey: ['quantizations', repo],
     queryFn: () => api<ModelSummary[]>(`/hub/models/${repo}/quantizations`),
   })
+  if (optional && !data?.length) return null
   return (
     <section className="mt-8">
       <h2 className="text-lg font-semibold">GGUF versions of this model</h2>
-      <p className="text-muted mt-1 mb-4 text-sm">This repository has no GGUF files itself. These were made from it.</p>
+      <p className="text-muted mt-1 mb-4 text-sm">{optional ? 'For llama.cpp, Ollama and LM Studio.' : 'This repository has no files ModelVault can download.'} These were made from it.</p>
       {error ? <Problem error={error} retry={refetch} /> : !data ? <Spinner /> : !data.length ? (
         <Empty title="Nobody has published a GGUF version yet" />
       ) : (
@@ -113,7 +129,7 @@ function Quantizations({ repo }: { repo: string }) {
 
 const TONE = { gpu: 'bg-accent', split: 'bg-warn', none: 'bg-bad', unknown: 'bg-accent' }
 
-function QuantPicker({ model, rev, wanted }: { model: Model; rev: string; wanted: { file: string | null; quant: string | null } }) {
+function QuantPicker({ model, rev, wanted }: { model: Model; rev: string; wanted: Wanted }) {
   const { prefs } = useUser()
   const navigate = useNavigate()
   const { busy, run } = useAction()

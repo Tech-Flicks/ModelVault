@@ -1,4 +1,4 @@
-"""Turn a repository's flat file list into downloadable variants.
+"""Turn a repository's flat file list into downloadable variants. `safetensors.py` does the same for that format.
 
 A variant is everything one quant needs: a single .gguf, or every shard of a split one.
 Files that only make sense next to a model (vision projectors, draft heads, tables that several
@@ -84,6 +84,7 @@ def group(files: list[dict]) -> tuple[list[dict], list[dict]]:
         g["quant"] = quant_label(g["key"])
         g["bits"] = bits(g["quant"])
         g["name"] = PurePosixPath(g["key"]).stem
+        g["format"], g["label"] = "gguf", g["quant"] or g["name"]
         g["complete"] = len(g["files"]) == g["shards"]
         kind = companion_kind(g["key"])
         if kind:

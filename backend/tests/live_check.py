@@ -67,6 +67,28 @@ def main() -> None:
     check("organization logo", hub.logo("Qwen"))
     check("user logo", hub.logo("bartowski"))
 
+    # Safetensors: each of these publishes its files differently.
+    page = hub.search(sort="downloads", format="safetensors")
+    check("search finds safetensors", len(page["models"]) == hub.PAGE and any(m["params"] for m in page["models"]))
+    found = hub.search("qwen", "downloads", size="max:4B", format="safetensors")["models"]
+    check("size filter works for safetensors", found and max(m["params"] or 0 for m in found) < 5e9, [m["id"] for m in found][:5])
+    for repo, label in [("Qwen/Qwen3-8B", "BF16"), ("deepseek-ai/DeepSeek-V3", None), ("moonshotai/Kimi-K2-Instruct", None),
+                        ("openai/gpt-oss-20b", None), ("Qwen/Qwen2.5-7B-Instruct-AWQ", "AWQ"), ("sentence-transformers/all-MiniLM-L6-v2", None)]:
+        m = hub.model(repo)
+        folders = [v for v in m["variants"] if v["format"] == "folder"]
+        names = {f["path"] for v in folders for f in v["files"]}
+        check(f"{repo} is one model", len(folders) == 1 and folders[0]["complete"] and "config.json" in names and label in (None, folders[0]["label"]),
+              [(v["key"], v["label"], v["shards"], len(v["files"]), f"{v['size'] / 1e9:.1f} GB") for v in m["variants"]])
+    m = hub.model("mistralai/Mistral-Small-3.2-24B-Instruct-2506")
+    check("Mistral's two formats are kept apart", {v["kind"] for v in m["variants"]} == {"model", "mistral"} and all(v["complete"] for v in m["variants"]),
+          [(v["key"], v["label"], len(v["files"])) for v in m["variants"]])
+    m = hub.model("stabilityai/stable-diffusion-xl-base-1.0")
+    check("a pipeline in two precisions, and single files", {"Diffusers", "FP16"} <= {v["label"] for v in m["variants"]} and any(v["format"] == "file" for v in m["variants"]),
+          [(v["key"], v["label"], v["part"], len(v["files"]), f"{v['size'] / 1e9:.1f} GB") for v in m["variants"]])
+    m = hub.model("Comfy-Org/Wan_2.1_ComfyUI_repackaged")
+    check("ComfyUI files know their folder", {"diffusion_models", "text_encoders", "vae"} <= {v["part"] for v in m["variants"]} and all(v["format"] == "file" for v in m["variants"]),
+          [(v["name"], v["part"], v["quant"]) for v in m["variants"]][:6])
+
     m = hub.model("ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF")
     check("quants that share a table are complete", m["variants"] and all(v["complete"] and v["table_part"] for v in m["variants"]),
           [v["quant"] for v in m["variants"]])
@@ -128,6 +150,17 @@ def main() -> None:
     (plain,) = manager.add(REPO, "main", [SINGLE], None, "check")
     done = finish(plain)
     check("plain HTTPS download", done["status"] == "completed" and done["engine"] == "http", done["error"] or "")
+
+    tiny = "hf-internal-testing/tiny-random-LlamaForCausalLM"
+    (v,) = [v for v in hub.model(tiny)["variants"] if v["format"] == "folder"]
+    (folder,) = manager.add(tiny, "main", [v["key"]], None, "check")
+    done = finish(folder)
+    check("a safetensors model downloads with its small files", done["status"] == "completed", done["error"] or [f["path"] for f in done["files"]])
+    (item,) = [i for i in library.items() if i["format"] == "folder"]
+    check("the library reads it", item["complete"] and item["info"].get("params") and item["info"].get("context_length"), item["info"])
+    check("it counts as up to date", not library.updates())
+    library.delete([item["key"]])
+    check("deleting it leaves nothing behind", not (config.MODELS_DIR / tiny).exists())
 
     items = library.items()
     check("library reads both models", len(items) == 2 and all(i["complete"] and i["info"].get("params") for i in items))

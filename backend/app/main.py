@@ -244,8 +244,8 @@ def describe_api(_: dict = Depends(reader)):
     """This description, in the OpenAPI format. It lists only what an API key can use."""
     return get_openapi(
         title="ModelVault", version=config.VERSION, routes=[r for r in app.routes if open_to_keys(r)],
-        description="Search Hugging Face for GGUF models and download them to the NAS."
-        " To download: search, read the model to get the key of a quant, queue it, then follow the download by its id.",
+        description="Search Hugging Face for GGUF and safetensors models and download them to the NAS."
+        " To download: search, read the model to get the key of a variant, queue it, then follow the download by its id.",
     )
 
 
@@ -267,12 +267,13 @@ def search(
         "", pattern=r"^((min:\d+[KMBT]?)?,?(max:\d+[KMBT]?)?)$", description="Number of parameters, such as min:7B,max:32B"
     ),
     cursor: str = Query("", max_length=2000),
+    format: Literal["gguf", "safetensors"] = Query("gguf", description="gguf for llama.cpp and similar, safetensors for vLLM and ComfyUI"),
     _: dict = Depends(reader),
 ):
-    """Search GGUF models on Hugging Face. Pass the returned cursor back to get the next page."""
-    if sort == "score":
+    """Search models on Hugging Face. Pass the returned cursor back to get the next page. Only GGUF can be sorted by score."""
+    if sort == "score" and format == "gguf":
         return scores.search(q.strip(), author, task, size, cursor)
-    found = hub.search(q.strip(), sort, author, task, size, cursor)
+    found = hub.search(q.strip(), sort, author, task, size, cursor, format)
     return {**found, "models": scores.annotate(found["models"])}
 
 
@@ -284,7 +285,7 @@ def resolve(text: str = Query(max_length=2000), _: dict = Depends(reader)):
 
 @app.get("/api/hub/models/{owner}/{name}")
 def model(owner: str, name: str, revision: str = Query("main", max_length=200), _: dict = Depends(reader)):
-    """One repository. Each entry in variants is a quant, and its key is what a download asks for."""
+    """One repository. Each entry in variants is a quant, a model folder or a single file, as its format says. Its key is what a download asks for."""
     m = hub.model(f"{owner}/{name}", revision)
     return scores.annotate([{**m, "memory": hub.context_memory(m)}])[0]
 
@@ -352,7 +353,7 @@ def downloads(_: dict = Depends(reader)):
 
 @app.post("/api/downloads")
 def add_download(body: NewDownload, user: dict = Depends(downloader)):
-    """Queue one download for each quant. Everything the quant needs comes with it."""
+    """Queue one download for each variant. Everything it needs comes with it."""
     by = f"{user['username']} ({user['key_name']})" if "key_id" in user else user["username"]
     return {"ids": manager.add(body.repo, body.revision, body.variants, body.companions, by, body.start_at)}
 

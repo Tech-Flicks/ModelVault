@@ -20,6 +20,10 @@ const SORTS = [
   ['updated', 'Recently updated'],
   ['new', 'Newest'],
 ]
+const FORMATS = [
+  ['gguf', 'GGUF'],
+  ['safetensors', 'Safetensors'],
+]
 const BY_SCORE = ['score', 'Highest intelligence score']
 const SIZES = [
   ['', 'Any size'],
@@ -38,6 +42,9 @@ const TASKS = [
   ['automatic-speech-recognition', 'Speech to text'],
   ['text-to-speech', 'Text to speech'],
   ['text-to-image', 'Image generation'],
+  ['image-to-image', 'Image editing'],
+  ['text-to-video', 'Video generation'],
+  ['image-to-video', 'Image to video'],
 ]
 
 /** Anything with a slash may be a link or a repository name rather than a search. */
@@ -52,7 +59,10 @@ export function ModelHub() {
   const usual = q ? 'downloads' : 'trending'
   const asked = url.get('sort') ?? usual
   // A bookmarked sort may outlive the key it needs.
-  const sort = asked === 'score' && scores && !scores.enabled ? usual : asked
+  const wanted = url.get('format') ?? localStorage.getItem('format')
+  const format = wanted === 'safetensors' ? wanted : 'gguf'
+  // Ranked models are looked up by their GGUF versions.
+  const sort = asked === 'score' && (format !== 'gguf' || (scores && !scores.enabled)) ? usual : asked
   const size = url.get('size') ?? ''
   const kind = url.get('task') ?? ''
   const author = url.get('author') ?? ''
@@ -87,10 +97,10 @@ export function ModelHub() {
   }
 
   const results = useInfiniteQuery({
-    queryKey: ['search', q, sort, size, kind, author],
+    queryKey: ['search', format, q, sort, size, kind, author],
     queryFn: ({ pageParam }) =>
       api<{ models: ModelSummary[]; cursor: string | null }>(
-        `/hub/search?${new URLSearchParams({ q, sort, size, task: kind, author, cursor: pageParam })}`,
+        `/hub/search?${new URLSearchParams({ format, q, sort, size, task: kind, author, cursor: pageParam })}`,
       ),
     initialPageParam: '',
     getNextPageParam: (last) => last.cursor,
@@ -120,12 +130,16 @@ export function ModelHub() {
       </form>
 
       <div className="mt-4 mb-6 flex flex-wrap items-center gap-2">
-        <Pick label="Sort" value={sort} options={scores?.enabled || sort === 'score' ? [...SORTS, BY_SCORE] : SORTS} onChange={(v) => set('sort', v)} />
+        <Pick label="Format" value={format} options={FORMATS} onChange={(v) => { localStorage.setItem('format', v); set('format', v) }} />
+        <Pick label="Sort" value={sort} options={format === 'gguf' && (scores?.enabled || sort === 'score') ? [...SORTS, BY_SCORE] : SORTS} onChange={(v) => set('sort', v)} />
         <Pick label="Model size" value={size} options={SIZES} onChange={(v) => set('size', v)} />
         <Pick label="Type" value={kind} options={TASKS} onChange={(v) => set('task', v)} />
         {author && <Button onClick={() => set('author', '')}>By {author} ✕</Button>}
       </div>
 
+      {format === 'safetensors' && (
+        <p className="text-muted mb-4 text-sm">For vLLM, Transformers and ComfyUI. Choose GGUF for llama.cpp, Ollama and LM Studio.</p>
+      )}
       {sort === 'score' && (
         <p className="text-muted mb-4 text-sm">
           {q || author
@@ -145,7 +159,7 @@ export function ModelHub() {
           </Empty>
         )
       ) : !models.length ? (
-        <Empty title="No GGUF models match">Try fewer words, or widen the size and type filters.</Empty>
+        <Empty title={`No ${format === 'gguf' ? 'GGUF' : 'safetensors'} models match`}>Try fewer words, or widen the size and type filters.</Empty>
       ) : (
         <ul className="grid gap-3 lg:grid-cols-2">
           {models.map((m) => <ModelCard key={m.id} model={m} owned={owned.has(m.id)} />)}

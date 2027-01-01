@@ -5,6 +5,7 @@ tests cover the HTTP engine. `live_check.py` covers the real service, Xet includ
 """
 
 import hashlib
+import json
 import re
 import struct
 import threading
@@ -38,6 +39,18 @@ def gguf(payload: int, arch="llama", name="Tiny", seed=0, shape=None) -> bytes:
     return out + (block * (payload // len(block) + 1))[:payload]
 
 
+def safetensors(values: int, dtype="BF16", seed=0, tensor="model.layers.0.weight") -> bytes:
+    """One tensor of 16-bit values."""
+    header = json.dumps({"__metadata__": {"format": "pt"}, tensor: {"dtype": dtype, "shape": [values], "data_offsets": [0, values * 2]}}).encode()
+    block = hashlib.sha256(str(seed).encode()).digest() * 2048
+    return struct.pack("<Q", len(header)) + header + (block * (values * 2 // len(block) + 1))[: values * 2]
+
+
+def is_text(name: str) -> bool:
+    """Stored in Git itself, so there is no SHA-256 for it."""
+    return name.endswith((".json", ".txt", ".jinja"))
+
+
 class FakeHub:
     def __init__(self):
         self.repos: dict[str, dict[str, bytes]] = {}
@@ -67,8 +80,6 @@ class FakeHub:
                     self.wfile.write(body)
 
             def json(self, data, **headers):
-                import json
-
                 self.reply(200, json.dumps(data).encode(), **headers)
 
             def do_HEAD(self):
@@ -116,6 +127,8 @@ class FakeHub:
                         return self.reply(404, x_error_code="EntryNotFound")
                     if hub.extra.get(m[1], {}).get("gated") and not self.headers.get("authorization"):
                         return self.reply(401, x_error_code="GatedRepo")
+                    if is_text(m[3]):
+                        return self.reply(200, data, "text/plain", x_repo_commit=SHA, etag=f'"{hashlib.sha1(data).hexdigest()}"')
                     return self.reply(
                         302, location=f"{hub.cdn}/cdn/{m[1]}/{m[3]}", x_repo_commit=SHA,
                         x_linked_size=str(len(data)), x_linked_etag=f'"{hashlib.sha256(data).hexdigest()}"',
@@ -156,14 +169,20 @@ class FakeHub:
 
     def describe(self, repo: str, files=False) -> dict:
         extra = self.extra.get(repo, {})
+        kind = "safetensors" if any(n.endswith(".safetensors") for n in self.repos.get(repo, ())) else "gguf"
         out = {
             "id": repo, "downloads": 1234, "likes": 56, "lastModified": "2026-12-01T10:00:00.000Z",
-            "tags": ["gguf", "license:mit", *extra.get("tags", [])], "pipeline_tag": "text-generation",
-            "gated": extra.get("gated", False), "gguf": {"total": 7_000_000_000, "architecture": "llama"},
-        }
+            "tags": [kind, "license:mit", *extra.get("tags", [])], "pipeline_tag": "text-generation",
+            "gated": extra.get("gated", False),         }
+        if kind == "gguf":
+            out["gguf"] = {"total": 7_000_000_000, "architecture": "llama"}
+        else:
+            out["safetensors"] = {"total": 8_000_000_000, "parameters": {"BF16": 8_000_000_000}}
+            out["config"] = {"model_type": "qwen3"}
         if files:
             out["sha"] = SHA
             out["siblings"] = [
+                {"rfilename": n, "size": len(d), "blobId": hashlib.sha1(b"blob %d\0" % len(d) + d).hexdigest()} if is_text(n) else
                 {"rfilename": n, "size": len(d), "lfs": {"sha256": hashlib.sha256(d).hexdigest(), "size": len(d)}}
                 for n, d in self.repos[repo].items()
             ] + [{"rfilename": "README.md", "size": 30}, {"rfilename": "../evil-Q4_0.gguf", "size": 3}]
