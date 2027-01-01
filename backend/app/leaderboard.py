@@ -56,30 +56,32 @@ def _read() -> dict:
 
 
 def _due(index: dict, known: dict) -> list[dict]:
-    """Models never looked up come first, then the ones whose answer is old. Both best first."""
+    """Models never looked up come first, then the ones whose answer is old or lacks the context memory. Both best first."""
     now = time.time()
     new, old = [], []
     for g in index["ranked"]:
         entry = known.get(_id(g))
         if not entry:
             new.append(g)
-        elif now - entry["at"] > (FOUND_AGE if entry["repo"] else MISSING_AGE):
+        elif entry["repo"] and "memory" not in entry or now - entry["at"] > (FOUND_AGE if entry["repo"] else MISSING_AGE):
             old.append(g)
     return new + old
 
 
 def _sizes(repo: str) -> dict:
-    """What decides whether a model fits: its usable quants, smallest first, and the projector loaded next to them."""
+    """What decides whether a model fits: its usable quants, smallest first, the projector loaded next to them, and its context."""
     try:
         m = hub.read_model(repo)
     except HTTPException as e:
         if e.status_code != 404:
             raise
-        return {"quants": [], "projector": 0}  # listed, but not open to this token
+        return {"quants": [], "projector": 0, "memory": None, "context_length": None}  # listed, but not open to this token
     return {
         "quants": [{"quant": v["quant"], "bits": v["bits"], "size": v["size"]}
                    for v in m["variants"] if v["complete"] and v["bits"] and v["bits"] <= 8],
         "projector": sum(c["size"] for c in m["companions"] if c["kind"] == "vision" and c["key"] in m["default_companions"]),
+        "memory": hub.context_memory(m),
+        "context_length": m["context_length"],
     }
 
 
@@ -141,6 +143,8 @@ def view() -> dict:
             "repo": entry.get("repo"),
             "quants": entry.get("quants", []),
             "projector": entry.get("projector", 0),
+            "memory": entry.get("memory"),
+            "context_length": entry.get("context_length"),
         })
     # Only models without any answer count. Refreshing old answers is nothing to wait for.
     unchecked = sum(_id(g) not in known for g in due)

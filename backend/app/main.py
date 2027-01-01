@@ -156,6 +156,17 @@ def save_prefs(body: Prefs, user: dict = Depends(current_user)):
     return {"ok": True}
 
 
+class ContextLength(BaseModel):
+    context: int = Field(ge=1024, le=16 * 1024 * 1024)
+
+
+@app.put("/api/auth/context")
+def save_context(body: ContextLength, user: dict = Depends(current_user)):
+    """How many tokens this person wants a model to read at once, which decides what fits."""
+    db.run("UPDATE users SET prefs = json_set(prefs, '$.context', ?) WHERE id = ?", (body.context, user["id"]))
+    return {"ok": True}
+
+
 ModelIds = Annotated[list[Annotated[str, Field(max_length=300)]], Field(max_length=5000)]
 
 
@@ -222,7 +233,8 @@ def resolve(text: str = Query(max_length=2000), _: dict = Depends(current_user))
 
 @app.get("/api/hub/models/{owner}/{name}")
 def model(owner: str, name: str, revision: str = Query("main", max_length=200), _: dict = Depends(current_user)):
-    return scores.annotate([hub.model(f"{owner}/{name}", revision)])[0]
+    m = hub.model(f"{owner}/{name}", revision)
+    return scores.annotate([{**m, "memory": hub.context_memory(m)}])[0]
 
 
 @app.get("/api/hub/models/{owner}/{name}/readme")
