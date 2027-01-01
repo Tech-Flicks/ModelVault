@@ -3,8 +3,9 @@ import { ArrowDownToLine, ChartColumn, Search, SlidersHorizontal, Table2 } from 
 import { type CSSProperties, type ReactNode, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { api, type AuthState, type Chart, queryClient, type RankedModel, useLeaderboard, useUser } from '../api'
+import { contextStops, nearestStop, useContextLength } from '../context'
 import { bestFit, fitLabel } from '../fit'
-import { ago, bytes, score } from '../format'
+import { ago, bytes, context, score } from '../format'
 import { inkOn, makerColor } from '../makers'
 import { Button, cx, Dialog, Empty, Logo, PageTitle, Problem, ScoreCredit, Spinner, useToast } from '../ui'
 
@@ -82,16 +83,18 @@ export function Leaderboard() {
   const [picking, setPicking] = useState(false)
   const table = url.get('view') === 'table'
   const { prefs } = user
+  const [wantedContext, setContext] = useContextLength()
+  const tokens = nearestStop(contextStops(), wantedContext)
   const models = data?.models ?? []
   const fits = useMemo<Fits>(() => {
     if (!prefs.vram_gb && !prefs.ram_gb) return null
     return new Map(
       models.flatMap((m) => {
-        const best = bestFit(m, prefs)
+        const best = bestFit(m, tokens, prefs)
         return best && best.fit !== 'none' ? [[m.id, best] as const] : []
       }),
     )
-  }, [models, prefs.vram_gb, prefs.ram_gb])
+  }, [models, tokens, prefs.vram_gb, prefs.ram_gb])
   // A saved limit is ignored while the memory it needs is not known.
   const limit = !fits ? 'any' : chart.fits === 'gpu' && !prefs.vram_gb ? 'memory' : (chart.fits ?? 'any')
   // Everything below works on the models that pass the limit, so the top 30 becomes the top 30 that fit.
@@ -133,6 +136,17 @@ export function Leaderboard() {
         <Button icon={<SlidersHorizontal size={16} />} onClick={() => setPicking(true)}>
           {shown.length} of {pool.length} models
         </Button>
+        {fits && (
+          <select
+            aria-label="Context length"
+            title="How many tokens you want the model to read at once. Longer contexts need more memory."
+            value={tokens}
+            onChange={(e) => setContext(+e.target.value)}
+            className="bg-surface border-line h-9 rounded-md border px-2.5 text-sm font-medium"
+          >
+            {contextStops().map((s) => <option key={s} value={s}>{context(s)} context</option>)}
+          </select>
+        )}
         {fits ? (
           <select
             aria-label="Hardware"
@@ -310,6 +324,7 @@ function Columns({ models, fits }: { models: RankedModel[]; fits: Fits }) {
 
 function Details({ model: m, fits }: { model: RankedModel; fits: Fits }) {
   const { prefs } = useUser()
+  const tokens = nearestStop(contextStops(), useContextLength()[0])
   const best = fits?.get(m.id)
   const facts: [string, string][] = [['Rank', `#${m.rank}`]]
   if (m.coding != null) facts.push(['Coding', score(m.coding)])
@@ -338,7 +353,9 @@ function Details({ model: m, fits }: { model: RankedModel; fits: Fits }) {
           {best ? (
             <><span className="font-mono font-semibold">{best.quant}</span>, {bytes(best.size)}. {fitLabel(best.fit, prefs)}</>
           ) : (
-            'Too big for your hardware at 4 bits or more'
+            m.context_length && m.context_length < tokens
+              ? `Reads at most ${context(m.context_length)} tokens, less than the ${context(tokens)} you chose`
+              : `Too big for your hardware at 4 bits or more with ${context(tokens)} context`
           )}
         </p>
       )}

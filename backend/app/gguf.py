@@ -6,6 +6,7 @@ from pathlib import Path
 SCALARS = {0: "<B", 1: "<b", 2: "<H", 3: "<h", 4: "<I", 5: "<i", 6: "<f", 7: "<?", 10: "<Q", 11: "<q", 12: "<d"}
 STRING, ARRAY = 8, 9
 MAX_ITEMS = 5_000_000  # a corrupt count must not turn into an endless loop
+MAX_KEPT = 1024
 
 
 class GGUFError(ValueError):
@@ -41,6 +42,8 @@ class _Reader:
         inner, count = self.num("<I"), self.num("<Q")
         if count > MAX_ITEMS:
             raise GGUFError("unreasonable array length")
+        if inner in SCALARS and count <= MAX_KEPT:
+            return [self.num(SCALARS[inner]) for _ in range(count)]  # one number per layer
         if inner in SCALARS:
             self.f.seek(struct.calcsize(SCALARS[inner]) * count, 1)
         else:
@@ -49,16 +52,34 @@ class _Reader:
         return None  # tokenizer tables: skipped, nobody needs them here
 
 
+def _start(r: _Reader) -> tuple[int, int]:
+    """How many tensors and key-value pairs the file has."""
+    if r.take(4) != b"GGUF":
+        raise GGUFError("not a GGUF file")
+    if r.num("<I") < 2:
+        raise GGUFError("GGUF version 1 is not supported")
+    tensors, pairs = r.num("<Q"), r.num("<Q")
+    if tensors > MAX_ITEMS or pairs > MAX_ITEMS:
+        raise GGUFError("unreasonable header counts")
+    return tensors, pairs
+
+
+def shape(f) -> dict:
+    """The pairs that describe the model. They come before the large tokenizer tables, so `f` is read no further."""
+    r = _Reader(f)
+    meta = {}
+    for _ in range(_start(r)[1]):
+        key = r.string()
+        if key.startswith("tokenizer.") and f"{meta.get('general.architecture')}.block_count" in meta:
+            break
+        meta[key] = r.value(r.num("<I"))
+    return meta
+
+
 def read(path: Path) -> dict:
     with open(path, "rb", buffering=1024 * 1024) as f:
         r = _Reader(f)
-        if r.take(4) != b"GGUF":
-            raise GGUFError("not a GGUF file")
-        if r.num("<I") < 2:
-            raise GGUFError("GGUF version 1 is not supported")
-        tensors, pairs = r.num("<Q"), r.num("<Q")
-        if tensors > MAX_ITEMS or pairs > MAX_ITEMS:
-            raise GGUFError("unreasonable header counts")
+        tensors, pairs = _start(r)
         meta = {}
         for _ in range(pairs):
             key = r.string()

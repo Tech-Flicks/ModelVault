@@ -18,16 +18,20 @@ PNG = bytes.fromhex(
 )
 
 
-def gguf(payload: int, arch="llama", name="Tiny", seed=0) -> bytes:
+def gguf(payload: int, arch="llama", name="Tiny", seed=0, shape=None) -> bytes:
     """A valid GGUF header describing one tensor, followed by filler."""
 
     def s(text):
         return struct.pack("<Q", len(text)) + text.encode()
 
-    out = b"GGUF" + struct.pack("<IQQ", 3, 1, 4)
+    out = b"GGUF" + struct.pack("<IQQ", 3, 1, 4 + len(shape or {}))
     out += s("general.architecture") + struct.pack("<I", 8) + s(arch)
     out += s("general.name") + struct.pack("<I", 8) + s(name)
     out += s(f"{arch}.context_length") + struct.pack("<II", 4, 4096)
+    for key, value in (shape or {}).items():
+        numbers = value if isinstance(value, list) else [value]
+        out += s(f"{arch}.{key}") + (struct.pack("<IIQ", 9, 4, len(numbers)) if numbers is value else struct.pack("<I", 4))
+        out += struct.pack(f"<{len(numbers)}I", *numbers)
     out += s("tokenizer.ggml.tokens") + struct.pack("<IIQ", 9, 8, 2) + s("a") + s("bc")
     out += s("token_embd.weight") + struct.pack("<IQQIQ", 2, 1000, 2000, 0, 0)
     block = hashlib.sha256(str(seed).encode()).digest() * 2048
