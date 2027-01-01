@@ -20,7 +20,7 @@ A model hub for your NAS. Browse Hugging Face, pick a quant, and the GGUF files 
 - **Paste anything**: a Hugging Face page, a file link, or an `ollama run hf.co/…` line opens the model with that quant selected.
 - **Intelligence scores** (optional): with a free Artificial Analysis key, models show their score and rank, and the Model Hub can sort by it.
 - **Leaderboard**: a ranked chart of the scored models. Choose which ones it shows, and open the ones you can download.
-- **Quant picker**: enter your GPU and RAM once and see which quants fit, with a recommended one selected.
+- **Quant picker**: enter your GPU and RAM once and see which quants fit, with a recommended one selected. Set the context length with a slider: the memory it takes is worked out from each model's own shape.
 - **Complete models**: every part of a split model, including a table that several quants share, plus the image projector a vision model needs.
 - **Fast, careful downloads**: Hugging Face's Xet protocol with a parallel HTTPS fallback. Pause, resume, survive restarts, limit the speed. Each file is checked against its published SHA-256 before it appears in your folder.
 - **Overnight downloads**: use **Start later** to queue big models for a set time, or move a running download to tonight. The time is the one on your own clock, whatever time zone the container uses. If the server is off at that moment, the download starts when it is back.
@@ -118,7 +118,17 @@ Create a free key at [Artificial Analysis](https://artificialanalysis.ai/data-ap
 
 Scores belong to the original model, not to a particular quant. Their list has no Hugging Face names, so ModelVault matches maker and model name exactly and shows nothing when it is not sure. Fine-tunes and modified versions get no score. The free plan is for internal use with credit, so scores are only shown to signed-in people and never on share pages.
 
-The **Leaderboard** page ranks the whole list. Each person chooses which models their chart shows, and the choice is saved with their account. It can also be limited to models that fit the GPU and RAM entered under **Settings > Your machine**. A model counts as fitting when a quant of at least 4 bits does, because smaller ones can fall far short of the score. To know which models can be downloaded, ModelVault looks each one up on Hugging Face. This starts the first time someone opens the page, takes several minutes for the full list, and is kept: found models are looked up again after a week, the others after a day.
+The **Leaderboard** page ranks the whole list. Each person chooses which models their chart shows, and the choice is saved with their account. It can also be limited to models that fit the GPU and RAM entered under **Settings > Your machine**. A model counts as fitting when a quant of at least 4 bits does, because smaller ones can fall far short of the score, and when it can read the context length chosen at the top of the page. To know which models can be downloaded, ModelVault looks each one up on Hugging Face. This starts the first time someone opens the page, takes several minutes for the full list, and is kept: found models are looked up again after a week, the others after a day.
+
+### What fits
+
+Every model page and the leaderboard compare the memory a model needs with the GPU and RAM entered under **Settings > Your machine**. The estimate has three parts:
+
+- the files that are loaded, including the image projector
+- the context, for the length you chose with the slider
+- room to work in: 8% of the files, and at least 0.5 GB
+
+The memory for the context depends on the model's shape, so ModelVault reads it from the start of the GGUF file, without downloading the rest. It follows the rules of llama.cpp for its server's defaults, which are a 16-bit cache and four requests at once that share the context. A server set to one request or a smaller cache type needs less. When the file cannot be read, for example because you have not accepted the model's terms, the page says that the number is a guess.
 
 ### Alerts
 

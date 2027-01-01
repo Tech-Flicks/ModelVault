@@ -60,6 +60,8 @@ def main() -> None:
     m = hub.model("bartowski/SmolLM2-135M-Instruct-GGUF")
     check("quants are listed", {"Q4_K_M", "Q8_0"} <= {v["quant"] for v in m["variants"]}, len(m["variants"]))
     check("files carry checksums", all(f["sha256"] and f["size"] for v in m["variants"] for f in v["files"]))
+    context = hub.context_memory(m)
+    check("context memory comes from the file's header", context and context["per_token"] == 30 * 3 * 64 * 2 * 2 + 1024, context)
     check("model card loads", len(hub.readme(m["id"])) > 200 and not hub.readme(m["id"]).startswith("---"))
     check("GGUF versions of a base model", hub.quantizations_of("HuggingFaceTB/SmolLM2-135M-Instruct"))
     check("organization logo", hub.logo("Qwen"))
@@ -69,6 +71,8 @@ def main() -> None:
     check("quants that share a table are complete", m["variants"] and all(v["complete"] and v["table_part"] for v in m["variants"]),
           [v["quant"] for v in m["variants"]])
     check("the table is chosen by default", any(k.startswith("ngram/") for k in m["default_companions"]), m["default_companions"])
+
+    check("a mixed model has context memory", hub.context_memory(m), hub.context_memory(m))
 
     # Artificial Analysis needs a key, so use their spelling of some names with made-up scores.
     names = [("Qwen4 35B A3B (Xhigh)", "Alibaba"), ("Qwen3.5 122B A10B (Reasoning)", "Alibaba"), ("Gemma 4 31B (Reasoning)", "Google"),
@@ -87,6 +91,12 @@ def main() -> None:
     check("the leaderboard links every open model", all(m["repo"] for m in board["models"]), [m["repo"] for m in board["models"]])
     check("the leaderboard knows their sizes", all(any(q["bits"] == 4 and q["size"] > 1e9 for q in m["quants"]) for m in board["models"]),
           [(len(m["quants"]), m["projector"]) for m in board["models"]])
+    check("the leaderboard knows their context memory", all(m["memory"] and m["context_length"] for m in board["models"]),
+          [(m["repo"], m["memory"], m["context_length"]) for m in board["models"]])
+    oss = next(m for m in board["models"] if "gpt-oss-120b" in m["repo"])
+    # 36 layers of 8 heads, keys and values of 64, every other one with a window of 128 tokens
+    check("it is the model's own and not a helper's", oss["memory"] == {
+        "per_token": 18 * 8 * 128 * 2 + 1024, "window": 1024, "per_window_token": 18 * 8 * 128 * 2, "fixed": 0}, oss["memory"])
     makers = ["Anthropic", "OpenAI", "Google", "Meta", "xAI", "Amazon", "NVIDIA", "Mistral", "DeepSeek", "Kimi", "MiniMax", "Z AI",
               "Tencent", "Thinking Machines", "Upstage", "Microsoft", "IBM", "Cohere", "Xiaomi"]
     missing = [m for m in makers if not hub.logo(leaderboard.logo_org(m))]
