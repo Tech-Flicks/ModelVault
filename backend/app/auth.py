@@ -64,7 +64,7 @@ def check_password(stored: str | None, password: str) -> bool:
         return False
 
 
-def _digest(token: str) -> str:
+def digest(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
@@ -94,27 +94,39 @@ def needs_setup() -> bool:
 def start_session(user_id: int, request: Request, response: Response) -> None:
     token = secrets.token_urlsafe(32)
     max_age = config.SESSION_DAYS * 86400
-    db.run("INSERT INTO sessions VALUES (?, ?, ?)", (_digest(token), user_id, time.time() + max_age))
+    db.run("INSERT INTO sessions VALUES (?, ?, ?)", (digest(token), user_id, time.time() + max_age))
     response.set_cookie(
         COOKIE, token, max_age=max_age, httponly=True, samesite="lax", secure=request.url.scheme == "https"
     )
 
 
 def end_session(request: Request, response: Response) -> None:
-    db.run("DELETE FROM sessions WHERE token_hash = ?", (_digest(request.cookies.get(COOKIE, "")),))
+    db.run("DELETE FROM sessions WHERE token_hash = ?", (digest(request.cookies.get(COOKIE, "")),))
     response.delete_cookie(COOKIE)
 
 
 def end_other_sessions(user_id: int, request: Request | None = None) -> None:
-    keep = _digest(request.cookies.get(COOKIE, "")) if request else ""
+    keep = digest(request.cookies.get(COOKIE, "")) if request else ""
     db.run("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?", (user_id, keep))
 
 
+KEY_PREFIX = "mv_"
+
+
+def is_key(authorization: str) -> bool:
+    """Only our own API keys count. A reverse proxy may add a token of its own to every request."""
+    scheme, _, token = authorization.partition(" ")
+    return scheme.lower() == "bearer" and token.strip().startswith(KEY_PREFIX)
+
+
 def current_user(request: Request) -> dict:
+    """Someone signed in to the app. The routes that also take an API key ask for keys.reader instead."""
+    if is_key(request.headers.get("authorization", "")):
+        raise HTTPException(403, "API keys cannot do this. Sign in to the app instead.")
     token = request.cookies.get(COOKIE)
     user = token and db.one(
         "SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?",
-        (_digest(token), time.time()),
+        (digest(token), time.time()),
     )
     if not user:
         raise HTTPException(401, "Sign in to continue.")

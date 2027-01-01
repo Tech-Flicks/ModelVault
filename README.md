@@ -2,6 +2,10 @@
 
 A model hub for your NAS. Browse Hugging Face, pick a quant, and the GGUF files land in a normal folder that every computer on your network can read.
 
+⭐ **If ModelVault is useful to you, please [leave a star on GitHub](https://github.com/Tech-Flicks/ModelVault).** It helps other people find it.
+
+[![GitHub stars](https://img.shields.io/github/stars/Tech-Flicks/ModelVault?style=social)](https://github.com/Tech-Flicks/ModelVault/stargazers)
+
 ![The Model Hub, with trending GGUF models from Hugging Face](docs/screenshots/store.png)
 
 | Model page | Leaderboard (sample data) |
@@ -24,6 +28,7 @@ A model hub for your NAS. Browse Hugging Face, pick a quant, and the GGUF files 
 - **Share links**: send someone a download link with an optional password and expiry date. They need no account.
 - **Library**: also shows models you copied in yourself. Check files for damage, find models that were updated, and copy the command to run them in llama.cpp, Ollama or LM Studio.
 - **Storage cleanup**: see which models take the most space and delete several at once. It shows what you really get back, because quants can share a file.
+- **API keys**: let scripts and AI agents search for models and queue downloads.
 - **Accounts**: admins and members.
 
 ## Start
@@ -137,6 +142,24 @@ Paused and cancelled downloads send nothing. If a service cannot be reached, Mod
 
 ModelVault looks for newer versions once a day. You can change this to once a week or switch it off. Each new version is announced once, and the library shows an **Update** button next to the model. Nothing is downloaded by itself.
 
+### API keys
+
+Everyone can create keys for their own scripts and AI agents under **Settings > API keys**. A key is either search only, or can also queue, pause, resume, reschedule and cancel downloads. No key can delete models, create share links, or open accounts and settings. Admins see everyone's keys and can delete them. Changing a password does not stop that person's keys, so delete a key you no longer trust.
+
+Send the key with every request. This finds a model, lists its quants, downloads one and follows it:
+
+```sh
+URL=http://<nas>:8080
+AUTH="Authorization: Bearer mv_…"
+
+curl -H "$AUTH" "$URL/api/hub/search?q=qwen&sort=downloads"
+curl -H "$AUTH" "$URL/api/hub/models/unsloth/Qwen3.8-27B-GGUF"     # each quant has a "key" under "variants"
+curl -H "$AUTH" "$URL/api/downloads" --json '{"repo": "unsloth/Qwen3.8-27B-GGUF", "variants": ["Qwen3.8-27B-UD-Q4_K_M.gguf"]}'
+curl -H "$AUTH" "$URL/api/downloads/12"                            # the id comes from the line above
+```
+
+`GET /api/openapi.json` describes every request a key can make, in the OpenAPI format that many agent tools can import. Fetch it with the key too. Keys travel as readable text over plain HTTP, so use HTTPS outside your own network.
+
 If you have memory to spare, add `HF_XET_HIGH_PERFORMANCE: "1"` to the service's environment to let Xet use more of the connection.
 
 ModelVault keeps Xet's download buffer at about 1 GB for one download and 1.5 GB in total. If downloads are slower than your connection and disk allow, raise `HF_XET_RECONSTRUCTION_DOWNLOAD_BUFFER_SIZE` (`1gb`) and `HF_XET_RECONSTRUCTION_DOWNLOAD_BUFFER_LIMIT` (`1500mb`) the same way.
@@ -144,6 +167,10 @@ ModelVault keeps Xet's download buffer at about 1 GB for one download and 1.5 GB
 ## Sharing outside your network
 
 Put ModelVault behind a reverse proxy with HTTPS and set `PUBLIC_URL` to its address. Set `FORWARDED_ALLOW_IPS` to the proxy's IP so logins are marked secure and rate limits see the real visitor. Switch off response buffering in the proxy, since the files are large.
+
+## Feedback
+
+[Report a problem or suggest an idea](https://github.com/Tech-Flicks/ModelVault/issues/new/choose). The app links there too, from the side menu and the bottom of Settings.
 
 ## Releasing
 

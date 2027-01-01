@@ -1,6 +1,7 @@
-import { ArrowDownToLine, ChartColumn, HardDrive, Library as LibraryIcon, Link2, LogOut, Search, Settings as SettingsIcon } from 'lucide-react'
+import { ArrowDownToLine, ChartColumn, HardDrive, Library as LibraryIcon, Link2, LogOut, MessageSquare, Search, Settings as SettingsIcon } from 'lucide-react'
 import { NavLink, Route, Routes } from 'react-router'
 import { api, isMoving, queryClient, useAuth, useDownloads, useStorage, useUser } from './api'
+import { FEEDBACK } from './feedback'
 import { bytes } from './format'
 import { Cleanup } from './pages/Cleanup'
 import { Downloads } from './pages/Downloads'
@@ -106,6 +107,9 @@ function Sidebar() {
             {!storage.writable && <p className="text-bad mt-1">The models folder is read-only. Check PUID and PGID.</p>}
           </div>
         )}
+        <a href={FEEDBACK} target="_blank" rel="noreferrer" className="text-muted hover:text-ink flex gap-2 text-xs">
+          <MessageSquare size={14} className="mt-px shrink-0" /> Report a problem or suggest an idea
+        </a>
         <div className="flex items-center text-sm">
           <span className="grow truncate font-medium">{user.username}</span>
           <Button look="quiet" aria-label="Sign out" title="Sign out" icon={<LogOut size={16} />} onClick={signOut} />
