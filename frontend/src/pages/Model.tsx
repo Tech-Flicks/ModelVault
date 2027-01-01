@@ -5,7 +5,8 @@ import { marked } from 'marked'
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { api, type Companion, isActive, isScheduled, type Model, type ModelSummary, queryClient, type Scores, useDownloads, useLibrary, useStorage, useUser, type Variant } from '../api'
-import { fit, fitLabel, memoryNeeded, quality, recommend } from '../fit'
+import { ContextSlider, contextStops, nearestStop, useContextLength } from '../context'
+import { contextMemory, fit, fitLabel, memoryNeeded, quality, recommend } from '../fit'
 import { ago, bytes, clock, context, count, params, score, task } from '../format'
 import { StartLater } from '../later'
 import { Button, cx, Empty, Logo, Problem, ScoreCredit, Spinner, useAction } from '../ui'
@@ -137,7 +138,11 @@ function QuantPicker({ model, rev, wanted }: { model: Model; rev: string; wanted
   const free = useStorage().data?.free
   // The projector is loaded next to the model, so it counts towards the memory a quant needs.
   const projector = model.companions.filter((c) => c.kind === 'vision' && model.default_companions.includes(c.key)).reduce((n, c) => n + c.size, 0)
-  const best = useMemo(() => recommend(model.variants, prefs, projector), [model, prefs, projector])
+  const [wantedContext, setContext] = useContextLength()
+  const stops = useMemo(() => contextStops(model.context_length), [model])
+  const tokens = nearestStop(stops, wantedContext)
+  const load = useMemo(() => ({ context: contextMemory(model.memory, tokens), projector }), [model, tokens, projector])
+  const best = useMemo(() => recommend(model.variants, load, prefs), [model, load, prefs])
 
   const linked = useMemo(
     () =>
@@ -148,11 +153,17 @@ function QuantPicker({ model, rev, wanted }: { model: Model; rev: string; wanted
   )
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [extras, setExtras] = useState<Set<string>>(new Set())
+  // The selection follows the best pick until someone makes their own.
+  const [own, setOwn] = useState(false)
   useEffect(() => {
+    setOwn(false)
+    setExtras(new Set(model.default_companions))
+  }, [model, linked])
+  useEffect(() => {
+    if (own) return
     const first = linked ?? best
     setPicked(new Set(first ? [first.key] : []))
-    setExtras(new Set(model.default_companions))
-  }, [model, linked, best])
+  }, [own, linked, best])
 
   const state = (v: Variant) => {
     if (library?.some((i) => i.key === `${model.id}/${v.key}` && i.complete && !i.downloading)) return 'saved'
@@ -177,7 +188,7 @@ function QuantPicker({ model, rev, wanted }: { model: Model; rev: string; wanted
   const vram = (prefs.vram_gb ?? 0) * 1e9
   // Full-precision files would squash every other bar, so the scale stops a little above 8-bit.
   const usual = model.variants.filter((v) => (v.bits ?? 0) <= 8)
-  const scale = Math.max(...(usual.length ? usual : model.variants).map((v) => memoryNeeded(v.size + projector)), 1) * 1.05
+  const scale = Math.max(...(usual.length ? usual : model.variants).map((v) => memoryNeeded(v.size, load)), 1) * 1.05
 
   const [later, setLater] = useState(false)
   const start = (start_at?: number) =>
@@ -204,12 +215,21 @@ function QuantPicker({ model, rev, wanted }: { model: Model; rev: string; wanted
       </div>
 
       <div className="panel overflow-hidden">
+        <div className="border-line grid items-center gap-x-8 gap-y-3 border-b px-4 py-3 sm:grid-cols-[16rem_1fr]">
+          <p className="text-sm">
+            <span className="font-medium">Context length: {context(tokens)} tokens</span>
+            <span className="text-muted block text-xs">
+              How much text it can keep in mind. Takes about {bytes(load.context)} of memory{!model.memory && ', a guess because its file could not be read'}.
+            </span>
+          </p>
+          <div className="px-2"><ContextSlider value={tokens} stops={stops} onChange={setContext} /></div>
+        </div>
         <ul className="divide-line divide-y">
           {model.variants.map((v) => {
-            const f = fit(v.size + projector, prefs)
+            const f = fit(v.size, load, prefs)
             const has = state(v)
             const on = picked.has(v.key)
-            const need = memoryNeeded(v.size + projector)
+            const need = memoryNeeded(v.size, load)
             const note = !v.complete
               ? `Only ${v.files.length} of ${v.shards} parts are uploaded`
               : [quality(v.bits), v.shards > 1 && `${v.shards} files`].filter(Boolean).join(' · ') || v.name
@@ -222,7 +242,10 @@ function QuantPicker({ model, rev, wanted }: { model: Model; rev: string; wanted
                     !v.complete && 'cursor-not-allowed opacity-50',
                   )}
                 >
-                  <input type="checkbox" className="accent-accent size-4" checked={on} disabled={!v.complete} onChange={() => setPicked(toggle(picked, v.key))} />
+                  <input type="checkbox" className="accent-accent size-4" checked={on} disabled={!v.complete} onChange={() => {
+                      setOwn(true)
+                      setPicked(toggle(picked, v.key))
+                    }} />
                   <span className="min-w-0">
                     <span className="flex items-center gap-2">
                       <span className="truncate font-mono text-sm font-semibold" title={v.name}>{v.quant ?? v.name}</span>
@@ -230,7 +253,7 @@ function QuantPicker({ model, rev, wanted }: { model: Model; rev: string; wanted
                     </span>
                     <span className="text-muted block truncate text-xs" title={v.name}>{note}</span>
                   </span>
-                  <span className="relative hidden h-7 sm:block" title={`Needs about ${bytes(need)} of memory`}>
+                  <span className="relative hidden h-7 sm:block" title={`Needs about ${bytes(need)} of memory, ${bytes(load.context)} of it for the context`}>
                     <span className={cx('absolute top-2.5 left-0 h-2 rounded-sm', TONE[f])} style={{ width: `${Math.min(100, (need / scale) * 100)}%` }} />
                     {vram > 0 && vram < scale && (
                       <span className="border-ink absolute -inset-y-2.5 border-l border-dashed opacity-40" style={{ left: `${(vram / scale) * 100}%` }} />
@@ -302,7 +325,7 @@ function QuantPicker({ model, rev, wanted }: { model: Model; rev: string; wanted
               <span className="text-muted">Select at least one quant.</span>
             )}
           </p>
-          <div className="ml-auto flex gap-3">
+          <div className="ml-auto flex flex-wrap gap-3">
             <Button disabled={busy || !chosen.length} icon={<Clock size={16} />} onClick={() => setLater(true)}>Start later</Button>
             <Button look="primary" busy={busy} disabled={!chosen.length} icon={<ArrowDownToLine size={16} />} onClick={() => start()}>
               Download to NAS

@@ -2,7 +2,8 @@ import { ArrowDownToLine, Check, Clock } from 'lucide-react'
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { api, isActive, isScheduled, type LibraryItem, type Model, queryClient, useDownloads, useLibrary, useStorage, useUser, type Variant } from '../api'
-import { fit } from '../fit'
+import { contextStops, nearestStop, useContextLength } from '../context'
+import { contextMemory, fit } from '../fit'
 import { bytes, clock, quoted } from '../format'
 import { StartLater } from '../later'
 import { Button, cx, Dialog, Field, useAction } from '../ui'
@@ -42,6 +43,8 @@ export function SafetensorsPicker({ model, variants, rev, file }: { model: Model
   const library = useLibrary().data
   const jobs = useDownloads().data
   const free = useStorage().data?.free
+  // The length chosen for GGUF models counts here too. The shape is not known, so this is a guess.
+  const tokens = nearestStop(contextStops(model.context_length), useContextLength()[0])
   const [filter, setFilter] = useState('')
   const [later, setLater] = useState(false)
   const first = useMemo(() => variants.find((v) => file && v.files.some((f) => f.path === file)) ?? variants.find((v) => v.format === 'folder' && v.complete), [variants, file])
@@ -103,7 +106,7 @@ export function SafetensorsPicker({ model, variants, rev, file }: { model: Model
                     : [partName(v.part), v.shards > 1 && `${v.shards} files`, folder].filter(Boolean).join(' · ')
                 // Parts of a workflow are loaded in turn, so only what fills the GPU by itself is compared.
                 const main = v.kind === 'model' || v.kind === 'mistral' || v.part === 'diffusion_models' || v.part === 'checkpoints'
-                const fits = main && prefs.vram_gb ? fit(v.size, prefs) === 'gpu' : null
+                const fits = main && prefs.vram_gb ? fit(v.size, { context: whole ? contextMemory(null, tokens) : 0, projector: 0 }, prefs) === 'gpu' : null
                 return (
                   <li key={v.key}>
                     <label

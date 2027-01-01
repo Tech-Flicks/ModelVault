@@ -10,7 +10,7 @@ from urllib.parse import parse_qs, quote, unquote, urljoin, urlparse
 import httpx2
 from fastapi import HTTPException
 
-from . import config, db, quants, safetensors
+from . import config, db, gguf, memory, quants, safetensors
 
 REPO = re.compile(r"^[A-Za-z0-9][\w.\-]{0,95}/[A-Za-z0-9_][\w.\-]{0,95}$")
 OWNER = re.compile(r"^[A-Za-z0-9][\w.\-]{0,95}$")
@@ -225,6 +225,64 @@ def _safetensors(repo: str, revision: str, files: list[dict], data: dict) -> lis
 
 def model(repo: str, revision: str = "main") -> dict:
     return _cached(f"model:{repo}@{revision}", 120, lambda: read_model(repo, revision))
+
+
+HEADER_MAX = 32 * 1024 * 1024
+HEADER_TIME = 10.0
+
+
+class _Body:
+    """The start of a download as a file to read from, without waiting for the rest."""
+
+    def __init__(self, r: httpx2.Response):
+        self.chunks, self.rest = r.iter_bytes(65536), b""
+        self.left, self.end = HEADER_MAX, time.monotonic() + HEADER_TIME
+
+    def read(self, n: int) -> bytes:
+        self.left -= n
+        if self.left < 0:
+            raise gguf.GGUFError("unreasonably long header")
+        parts = [self.rest]
+        have = len(self.rest)
+        while have < n and (chunk := next(self.chunks, b"")):
+            if time.monotonic() > self.end:
+                raise gguf.GGUFError("the header took too long")
+            parts.append(chunk)
+            have += len(chunk)
+        data = b"".join(parts)
+        self.rest = data[n:]
+        return data[:n]
+
+    def seek(self, n: int, _whence: int) -> None:
+        while n > 0:
+            n -= len(self.read(min(n, 1024 * 1024))) or n
+
+
+def context_memory(m: dict) -> dict | None:
+    """What a model's context takes, read from the first bytes of a file. None when that is not possible."""
+    variants = [v for v in m["variants"] if v["complete"] and v["format"] == "gguf"]
+    if not variants:
+        return None
+    # The largest, because a small file can be a helper model. The first part of a split one has the header.
+    path = max(variants, key=lambda v: v["size"])["files"][0]["path"]
+    url = f"{config.HF_ENDPOINT}/{m['id']}/resolve/{quote(m['sha'] or 'main', safe='')}/{quote(path)}"
+    key = f"memory:{url}"
+    now = time.time()
+    with _cache_lock:
+        hit = _cache.get(key)
+    if hit and hit[0] > now:
+        return hit[1]
+    found, keep = None, 300
+    try:
+        headers = {**auth_headers(), "range": f"bytes=0-{HEADER_MAX - 1}", "accept-encoding": "identity"}
+        with _http.stream("GET", url, headers=headers, timeout=5) as r:
+            if r.is_success:
+                found, keep = memory.context_memory(gguf.shape(_Body(r))), 86400
+    except (httpx2.HTTPError, gguf.GGUFError):
+        pass  # a guess is good enough to show the page
+    with _cache_lock:
+        _cache[key] = (now + keep, found)
+    return found
 
 
 def safe_path(path: str) -> bool:

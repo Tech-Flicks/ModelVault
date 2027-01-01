@@ -67,7 +67,9 @@ def _cached(f: dict, cache: dict, read) -> dict:
     """What a file says about itself, read again only when the file changed."""
     hit = cache.get(f["path"])
     if hit and hit["size"] == f["size"] and hit["mtime"] == f["mtime"]:
-        return json.loads(hit["info"])
+        info = json.loads(hit["info"])
+        if "pooling" in info or "error" in info or not f["path"].lower().endswith(".gguf"):  # else read before 0.4.0, which kept less
+            return info
     try:
         info = read(config.MODELS_DIR / f["path"])
     except OSError as e:
@@ -279,6 +281,7 @@ def delete(keys: list[str]) -> dict:
         if len(done) == len(models):
             for rel in sorted(companions.get(folder, ())):
                 remove([rel], rel.split("/")[-1])
+    manager.library_changed.set()
     return {"deleted": deleted, "freed": _frees(removed, files), "failed": failed}
 
 

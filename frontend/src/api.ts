@@ -43,7 +43,7 @@ export interface User {
   id: number
   username: string
   role: 'admin' | 'member'
-  prefs: { vram_gb?: number; ram_gb?: number; chart?: Chart }
+  prefs: { vram_gb?: number; ram_gb?: number; context?: number; chart?: Chart }
   created_at: number
 }
 /** What the leaderboard shows: a starting point, and what this person changed about it. */
@@ -78,6 +78,13 @@ export interface ScoreStatus {
   version: number | string | null
   error: string | null
 }
+/** What a model's context takes, in bytes: for every token, for the tokens up to its sliding window, and always. */
+export interface ContextMemory {
+  per_token: number
+  window: number
+  per_window_token: number
+  fixed: number
+}
 export interface RankedModel {
   id: string
   name: string
@@ -95,6 +102,10 @@ export interface RankedModel {
   /** Its complete quants of up to 8 bits, smallest first, and the projector loaded next to them. */
   quants: { quant: string; bits: number; size: number }[]
   projector: number
+  /** Null when its file could not be read. */
+  memory: ContextMemory | null
+  /** The most tokens it can read. */
+  context_length: number | null
 }
 export interface Leaderboard extends Omit<ScoreStatus, 'models'> {
   models: RankedModel[]
@@ -148,6 +159,7 @@ export interface Model extends ModelSummary {
   variants: Variant[]
   companions: Companion[]
   default_companions: string[]
+  memory: ContextMemory | null
   url: string
 }
 export interface Job {
@@ -197,6 +209,8 @@ export interface LibraryItem {
   added_at: number
   verified_at: number | null
   can_verify: boolean
+  /** The name to ask for in the model servers that list it. */
+  served: { name: string; by: string[] } | null
   info: { architecture?: string; name?: string; context_length?: number; params?: number; error?: string }
   check: { status: 'running' | 'ok' | 'bad' | 'error'; checked: number; total: number; bad: string[]; error?: string } | null
 }

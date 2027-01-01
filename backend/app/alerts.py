@@ -10,7 +10,7 @@ import threading
 import time
 from dataclasses import dataclass
 from typing import NamedTuple
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urlsplit
 
 import httpx2
 from fastapi import HTTPException
@@ -105,6 +105,17 @@ def view() -> dict:
     return {"channels": channels, "events": saved["events"]}
 
 
+def web_address(url: str) -> SplitResult:
+    try:
+        parts = urlsplit(url)
+        valid = parts.scheme in ("http", "https") and parts.hostname and not parts.username and parts.port != 0
+    except ValueError:
+        valid = False
+    if not valid or parts.query or parts.fragment:
+        raise HTTPException(422, "Enter a full address that starts with http:// or https://.")
+    return parts
+
+
 def _clean(name: str, given: dict, old: dict) -> dict:
     url = (given.get("url") or "").strip()
     secret = (given.get("secret") or "").strip()
@@ -114,13 +125,7 @@ def _clean(name: str, given: dict, old: dict) -> dict:
         return {"url": url}
 
     url = url.rstrip("/")
-    try:
-        parts = urlsplit(url)
-        valid = parts.scheme in ("http", "https") and parts.hostname and not parts.username and parts.port != 0
-    except ValueError:
-        valid = False
-    if not valid or parts.query or parts.fragment:
-        raise HTTPException(422, "Enter a full address that starts with http:// or https://.")
+    parts = web_address(url)
     # A saved secret is only ever sent to the address it was saved for.
     if not secret and old.get("url") == url:
         secret = old.get("token") or old.get("key") or ""

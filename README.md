@@ -20,7 +20,7 @@ A model hub for your NAS. Browse Hugging Face, pick a quant, and the files land 
 - **Paste anything**: a Hugging Face page, a file link, or an `ollama run hf.co/…` line opens the model with that quant selected.
 - **Intelligence scores** (optional): with a free Artificial Analysis key, models show their score and rank, and the Model Hub can sort by it.
 - **Leaderboard**: a ranked chart of the scored models. Choose which ones it shows, and open the ones you can download.
-- **Quant picker**: enter your GPU and RAM once and see which quants fit, with a recommended one selected.
+- **Quant picker**: enter your GPU and RAM once and see which quants fit, with a recommended one selected. Set the context length with a slider: the memory it takes is worked out from each model's own shape.
 - **Complete models**: every part of a split model, including a table that several quants share, plus the image projector a vision model needs.
 - **Safetensors**: whole models for vLLM and Transformers with their configuration and tokenizer, Diffusers pipelines by precision, and single files for ComfyUI. See [below](#safetensors).
 - **Fast, careful downloads**: Hugging Face's Xet protocol with a parallel HTTPS fallback. Pause, resume, survive restarts, limit the speed. Each file is checked against its published SHA-256 before it appears in your folder.
@@ -28,7 +28,9 @@ A model hub for your NAS. Browse Hugging Face, pick a quant, and the files land 
 - **Alerts** (optional): a message on Discord, ntfy or Unraid when a download finishes or fails, or when a model you own has a newer version.
 - **Share links**: send someone a download link with an optional password and expiry date. They need no account.
 - **Library**: also shows models you copied in yourself. Check files for damage, find models that were updated, and copy the command to run them in llama.cpp, Ollama, LM Studio or vLLM, or the paths for ComfyUI.
+- **Ready to run** (optional): new downloads show up by themselves in llama-swap or in llama.cpp's multi-model server, and deleted models disappear from them.
 - **Storage cleanup**: see which models take the most space and delete several at once. It shows what you really get back, because quants can share a file.
+- **API keys**: let scripts and AI agents search for models and queue downloads.
 - **Accounts**: admins and members.
 
 ## Start
@@ -128,7 +130,17 @@ Create a free key at [Artificial Analysis](https://artificialanalysis.ai/data-ap
 
 Scores belong to the original model, not to a particular quant. Their list has no Hugging Face names, so ModelVault matches maker and model name exactly and shows nothing when it is not sure. Fine-tunes and modified versions get no score. The free plan is for internal use with credit, so scores are only shown to signed-in people and never on share pages.
 
-The **Leaderboard** page ranks the whole list. Each person chooses which models their chart shows, and the choice is saved with their account. It can also be limited to models that fit the GPU and RAM entered under **Settings > Your machine**. A model counts as fitting when a quant of at least 4 bits does, because smaller ones can fall far short of the score. To know which models can be downloaded, ModelVault looks each one up on Hugging Face. This starts the first time someone opens the page, takes several minutes for the full list, and is kept: found models are looked up again after a week, the others after a day.
+The **Leaderboard** page ranks the whole list. Each person chooses which models their chart shows, and the choice is saved with their account. It can also be limited to models that fit the GPU and RAM entered under **Settings > Your machine**. A model counts as fitting when a quant of at least 4 bits does, because smaller ones can fall far short of the score, and when it can read the context length chosen at the top of the page. To know which models can be downloaded, ModelVault looks each one up on Hugging Face. This starts the first time someone opens the page, takes several minutes for the full list, and is kept: found models are looked up again after a week, the others after a day.
+
+### What fits
+
+Every model page and the leaderboard compare the memory a model needs with the GPU and RAM entered under **Settings > Your machine**. The estimate has three parts:
+
+- the files that are loaded, including the image projector
+- the context, for the length you chose with the slider
+- room to work in: 8% of the files, and at least 0.5 GB
+
+The memory for the context depends on the model's shape, so ModelVault reads it from the start of the GGUF file, without downloading the rest. It follows the rules of llama.cpp for its server's defaults, which are a 16-bit cache and four requests at once that share the context. A server set to one request or a smaller cache type needs less. When the file cannot be read, for example because you have not accepted the model's terms, the page says that the number is a guess.
 
 ### Alerts
 
@@ -142,13 +154,54 @@ Paused and cancelled downloads send nothing. If a service cannot be reached, Mod
 
 ModelVault looks for newer versions once a day. You can change this to once a week or switch it off. Each new version is announced once, and the library shows an **Update** button next to the model. Nothing is downloaded by itself.
 
+### API keys
+
+Everyone can create keys for their own scripts and AI agents under **Settings > API keys**. A key is either search only, or can also queue, pause, resume, reschedule and cancel downloads. No key can delete models, create share links, or open accounts and settings. Admins see everyone's keys and can delete them. Changing a password does not stop that person's keys, so delete a key you no longer trust.
+
+Send the key with every request. This finds a model, lists its quants, downloads one and follows it:
+
+```sh
+URL=http://<nas>:8080
+AUTH="Authorization: Bearer mv_…"
+
+curl -H "$AUTH" "$URL/api/hub/search?q=qwen&sort=downloads"
+curl -H "$AUTH" "$URL/api/hub/models/unsloth/Qwen3.8-27B-GGUF"     # each quant has a "key" under "variants"
+curl -H "$AUTH" "$URL/api/downloads" --json '{"repo": "unsloth/Qwen3.8-27B-GGUF", "variants": ["Qwen3.8-27B-UD-Q4_K_M.gguf"]}'
+curl -H "$AUTH" "$URL/api/downloads/12"                            # the id comes from the line above
+```
+
+`GET /api/openapi.json` describes every request a key can make, in the OpenAPI format that many agent tools can import. Fetch it with the key too. Keys travel as readable text over plain HTTP, so use HTTPS outside your own network.
+
 If you have memory to spare, add `HF_XET_HIGH_PERFORMANCE: "1"` to the service's environment to let Xet use more of the connection.
 
 ModelVault keeps Xet's download buffer at about 1 GB for one download and 1.5 GB in total. If downloads are slower than your connection and disk allow, raise `HF_XET_RECONSTRUCTION_DOWNLOAD_BUFFER_SIZE` (`1gb`) and `HF_XET_RECONSTRUCTION_DOWNLOAD_BUFFER_LIMIT` (`1500mb`) the same way.
 
+### Model servers
+
+ModelVault can keep a list of your models for [llama-swap](https://github.com/mostlygeek/llama-swap) and for [llama.cpp's server](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md#using-multiple-models), so you never write a command or config entry for a new download. An admin turns this on under **Settings > Model servers**, then connects the program once. It needs the same models folder mounted. If it sees that folder under another path than `/models`, enter that path.
+
+| | llama-swap (230 or newer) | llama.cpp server |
+| --- | --- | --- |
+| Setting | `-config-dir /models/modelvault-config` with `-watch-config`, or `LLAMA_SWAP_CONFIG_DIR` in its unified images | `LLAMA_ARG_MODELS_PRESET=/models/modelvault-config/llama-cpp.ini`, or `--models-preset`. Remove any setting that loads one fixed model |
+| New models appear | Within seconds | At once if you enter the server's address in ModelVault, otherwise after a restart |
+| The running model | Is unloaded when the list changes | Carries on |
+| Your own config | Keeps working next to it. A model name may only be used once | Options on the server's own command apply to every model |
+
+Turn it on in ModelVault first, because both programs expect the folder or file to exist when they start. Vision models get their image projector, and embedding and reranking models get the option they need. Each model is listed under its file name, and keeps that name. **How to run** in the library shows it.
+
+The unified llama-swap images drop their default config file when `LLAMA_SWAP_CONFIG_DIR` is set. If you have your own, set `LLAMA_SWAP_CONFIG` to its path as well.
+
+llama-swap gives a model two minutes to load. For big models on slow disks, raise `healthCheckTimeout` in your own llama-swap config.
+
+Models you copy in yourself are added within about 5 minutes. Incomplete, unreadable and image generation models are left out. Don't edit the files in `modelvault-config`, because they are overwritten.
+
 ## Sharing outside your network
 
 Put ModelVault behind a reverse proxy with HTTPS and set `PUBLIC_URL` to its address. Set `FORWARDED_ALLOW_IPS` to the proxy's IP so logins are marked secure and rate limits see the real visitor. Switch off response buffering in the proxy, since the files are large.
+
+## Feedback
+
+[Report a problem or suggest an idea](https://github.com/Tech-Flicks/ModelVault/issues/new/choose). The app links there too, from the side menu and the bottom of Settings.
 
 ## Releasing
 

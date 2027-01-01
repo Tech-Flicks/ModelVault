@@ -233,6 +233,7 @@ class Manager:
         self.tasks: dict[int, Task] = {}
         self.lock = threading.RLock()
         self.wake = threading.Event()
+        self.library_changed = threading.Event()  # set when models may have come or gone
         self.closing = False
         self.bucket = Bucket()
         self.path_locks: dict[str, threading.Lock] = {}
@@ -442,21 +443,24 @@ class Manager:
         shutil.rmtree(config.PARTIAL_DIR / str(job_id), ignore_errors=True)
 
     def list(self) -> list[dict]:
-        out = []
-        for job in db.all("SELECT * FROM jobs ORDER BY id DESC LIMIT 200"):
-            files = json.loads(job.pop("files"))
-            job["files"] = [{"path": f["path"], "size": f["size"]} for f in files]
-            with self.lock:
-                task = self.tasks.get(job["id"])
-            job["speed"] = 0
-            if job["start_at"] and job["start_at"] <= time.time():
-                job["start_at"] = None  # due, so it only waits for a free slot
-            if task and job["status"] in ("downloading", "verifying"):
-                job.update(done_bytes=task.done_bytes, speed=task.speed(), file=task.file, engine=task.engine)
-                if job["status"] == "verifying":
-                    job["checked_bytes"] = task.checked
-            out.append(job)
-        return out
+        return [self._view(job) for job in db.all("SELECT * FROM jobs ORDER BY id DESC LIMIT 200")]
+
+    def get(self, job_id: int) -> dict:
+        return self._view(self._job(job_id))
+
+    def _view(self, job: dict) -> dict:
+        files = json.loads(job.pop("files"))
+        job["files"] = [{"path": f["path"], "size": f["size"]} for f in files]
+        with self.lock:
+            task = self.tasks.get(job["id"])
+        job["speed"] = 0
+        if job["start_at"] and job["start_at"] <= time.time():
+            job["start_at"] = None  # due, so it only waits for a free slot
+        if task and job["status"] in ("downloading", "verifying"):
+            job.update(done_bytes=task.done_bytes, speed=task.speed(), file=task.file, engine=task.engine)
+            if job["status"] == "verifying":
+                job["checked_bytes"] = task.checked
+        return job
 
     def busy_paths(self) -> set[str]:
         """Library paths an unfinished job is going to write."""
@@ -495,6 +499,7 @@ class Manager:
                 finally:
                     self.tasks.pop(task.id, None)  # or this slot would stay taken until a restart
             self.wake.set()
+            self.library_changed.set()
 
     @staticmethod
     def _in_place(repo: str, f: dict) -> bool:

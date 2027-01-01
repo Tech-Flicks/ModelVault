@@ -2,10 +2,12 @@ import json
 
 import pytest
 
-from app import config, db, hub, safetensors
+from app import config, db, hub, library, safetensors, serving
 
+from .fake_hub import gguf as header
 from .fake_hub import safetensors as weights
 from .test_app import add, on_disk
+from .test_memory import SMALL
 
 LLM, PIPE, COMFY = "Acme/Tiny-8B", "Acme/Painter", "Acme/Painter_ComfyUI"
 CONFIG = json.dumps({"model_type": "qwen3", "max_position_embeddings": 40960}).encode()
@@ -175,6 +177,30 @@ def test_download_a_model_folder(client, wait, repos):
     assert client.get("/api/storage").json()["models"] == sum(map(len, here.values())) == item["size"] == item["frees"]
     assert client.post("/api/library/delete", json={"keys": [item["key"]]}).json()["deleted"] == 1
     assert on_disk() == []
+
+
+def test_model_servers_do_not_list_safetensors(client, wait, repos):
+    assert client.put("/api/servers/llama-cpp", json={}).status_code == 200
+    fetch(client, wait, LLM, "model.safetensors")
+    serving.sync()
+    state = client.get("/api/servers").json()["llama-cpp"]
+    assert state["models"] == 0 and state["left_out"] == []
+    assert client.get("/api/library").json()[0]["served"] is None
+
+
+def test_headers_are_read_once(client, wait, repos, monkeypatch):
+    fetch(client, wait, LLM, "model.safetensors")
+    library.items()
+    for reader in ("read", "read_config", "read_index"):
+        monkeypatch.setattr(safetensors, reader, None)
+    assert library.items()[0]["info"]["params"] == 300_000
+
+
+def test_context_memory_comes_from_the_gguf_file(client, fake, repos):
+    repos["Acme/Mixed"] = {"Mixed-Q4_0.gguf": header(1000, shape=SMALL), "model.safetensors": weights(200_000), "config.json": CONFIG}
+    assert client.get("/api/hub/models/Acme/Mixed").json()["memory"]["per_token"] == 2048 + 1024
+    assert client.get(f"/api/hub/models/{LLM}").json()["memory"] is None
+    assert not any(r[1].startswith(f"/{LLM}/resolve/") and "model-" in r[1] for r in fake.requests)
 
 
 def test_a_changed_configuration_is_an_update(client, wait, repos):

@@ -31,7 +31,7 @@ def test_everything_needs_a_login(client):
             path = route.path
             if not path.startswith("/api/") or path.startswith(("/api/auth/", "/api/public/", "/api/health", "/api/{rest")):
                 continue
-            url = path.format(owner="a", name="b", job_id=1, action="pause", share_id=1, user_id=1)
+            url = path.format(owner="a", name="b", job_id=1, action="pause", share_id=1, user_id=1, key_id=1)
             assert anon.request(method, url, json={}).status_code == 401, (method, path)
 
 
